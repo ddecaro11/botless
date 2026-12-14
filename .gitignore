@@ -1,0 +1,6 @@
+# Build output
+client/native/macos/build/
+client/Botless
+client/Botless.exe
+client/botless
+*.test
