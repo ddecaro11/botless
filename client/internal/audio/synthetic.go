@@ -18,6 +18,9 @@ type Synthetic struct {
 	Clock      Clock         // defaults to a wall clock
 	Block      time.Duration // frame length, default 100 ms
 	SystemGaps bool
+	// Play replaces the tones with these recordings, one per track, then
+	// silence.
+	Play map[Track][]int16
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -52,10 +55,18 @@ func (s *Synthetic) run(ctx context.Context, out chan<- Frame) {
 			micTurn := (at/(4*time.Second))%2 == 0
 			for _, tr := range Tracks {
 				speaking := (tr == TrackMic) == micTurn
-				if tr == TrackSystem && s.SystemGaps && !speaking {
+				if tr == TrackSystem && s.SystemGaps && !speaking && s.Play == nil {
 					continue
 				}
-				f := Frame{Track: tr, At: at, Samples: tone(pos, block, tr, speaking)}
+				f := Frame{Track: tr, At: at}
+				if s.Play != nil {
+					f.Samples = make([]int16, block)
+					if rec := s.Play[tr]; pos < int64(len(rec)) {
+						copy(f.Samples, rec[pos:])
+					}
+				} else {
+					f.Samples = tone(pos, block, tr, speaking)
+				}
 				select {
 				case out <- f:
 				case <-ctx.Done():

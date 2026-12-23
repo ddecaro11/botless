@@ -4,3 +4,5 @@ client/Botless
 client/Botless.exe
 client/botless
 *.test
+backend/data/
+backend/botless-server

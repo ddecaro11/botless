@@ -27,11 +27,14 @@ import (
 	"botless/client/internal/keystore"
 	"botless/client/internal/recorder"
 	"botless/client/internal/spool"
+
+	"github.com/ddecaro11/botless/core/wav"
 )
 
 func main() {
 	dir := flag.String("dir", filepath.Join(os.TempDir(), "botless-cli"), "data directory")
 	synthetic := flag.Bool("synthetic", false, "use generated tones instead of the audio devices")
+	play := flag.String("play", "", "with -synthetic: folder with mic.wav and system.wav to play instead of tones")
 	speed := flag.Float64("speed", 1, "with -synthetic: how many times faster than real time")
 	duration := flag.Duration("duration", time.Minute, "recording length (audio time); Ctrl-C stops earlier")
 	title := flag.String("title", "Prova da CLI", "meeting title")
@@ -55,7 +58,20 @@ func main() {
 		clock = audio.NewScaledClock(*speed)
 		opts.Clock = clock
 		opts.NewSource = func() (audio.Source, error) {
-			return &audio.Synthetic{Clock: clock, SystemGaps: true}, nil
+			src := &audio.Synthetic{Clock: clock, SystemGaps: true}
+			if *play != "" {
+				src.Play = map[audio.Track][]int16{}
+				for _, tr := range audio.Tracks {
+					b, err := os.ReadFile(filepath.Join(*play, string(tr)+".wav"))
+					if err != nil {
+						return nil, err
+					}
+					if src.Play[tr], err = wav.Decode(b); err != nil {
+						return nil, err
+					}
+				}
+			}
+			return src, nil
 		}
 	}
 	core, err := app.New(opts)
