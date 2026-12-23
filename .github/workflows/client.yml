@@ -14,7 +14,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -27,12 +27,49 @@ jobs:
           cache-dependency-path: client/go.sum
       - name: Librerie di sistema (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq libgtk-4-dev libwebkitgtk-6.0-dev libxtst-dev
+        run: sudo apt-get update -q && sudo apt-get install -yq libgtk-4-dev libwebkitgtk-6.0-dev libxtst-dev patchelf
       - name: Modulo Swift (macOS)
         if: runner.os == 'macOS'
         run: ./native/macos/build.sh
       - name: Programmi di supporto
         run: ./native/helpers.sh bin
+      - name: Librerie per i test (Windows)
+        if: runner.os == 'Windows'
+        run: echo "$(go list -m -f '{{.Dir}}' github.com/k2-fsa/sherpa-onnx-go-windows)\\lib\\x86_64-pc-windows-gnu" >> "$GITHUB_PATH"
       - run: go vet ./...
       - run: go test ./...
-      - run: go build -o bin/ . ./cmd/botless
+      - name: NSIS (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          [[ -d "/c/Program Files (x86)/NSIS" ]] || choco install nsis -y --no-progress
+          echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
+      - name: Pacchetto
+        run: packaging/build.sh "$(sed -n 's/^var Version = "\(.*\)"/\1/p' internal/app/app.go)"
+      - name: Prova del pacchetto (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -yq ./dist/*.deb
+          botless -dir "$RUNNER_TEMP/dati" status
+      - name: Prova del pacchetto (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -mountpoint /tmp/botless dist/*.dmg
+          codesign --verify --strict --deep /tmp/botless/Botless.app
+          lipo -archs /tmp/botless/Botless.app/Contents/MacOS/Botless
+          /tmp/botless/Botless.app/Contents/Helpers/botless -dir "$RUNNER_TEMP/dati" status
+          /tmp/botless/Botless.app/Contents/Helpers/botless-apple-model --probe || true
+      - name: Prova del pacchetto (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The libraries have to come from the installed folder.
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          Start-Process -Wait (Get-Item dist\*.exe).FullName -ArgumentList '/S'
+          & "$env:LOCALAPPDATA\Programs\Botless\botless-cli.exe" -dir "$env:RUNNER_TEMP\dati" status
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process -Wait "$env:LOCALAPPDATA\Programs\Botless\Uninstall.exe" -ArgumentList '/S'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: botless-${{ runner.os }}
+          path: client/dist/*
+          retention-days: 14

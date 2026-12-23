@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Botless
+Comment=Note delle riunioni senza bot
+Exec=/opt/botless/Botless
+Icon=botless
+Categories=Office;AudioVideo;
+StartupNotify=true

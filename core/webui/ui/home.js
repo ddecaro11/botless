@@ -147,6 +147,7 @@ export async function page(ctx) {
     fill(buttons, ...(idle ? [button('', 'Importa', importDialog), web ? null : button('', 'Opzioni…', () => options()), button('.rec', '● Registra', () => web ? options() : record({}))].filter(Boolean) : []))
     fill(notes, ...[
       !web && s.outdated ? h('div.note.warn', 'La tua azienda chiede una versione più recente di Botless: aggiorna per continuare a registrare.') : null,
+      !web && s.update ? h('div.note.row', h('div.grow', `È uscita la versione ${s.update.version} di Botless.`), button('', 'Scarica', () => openURL(s.update.url))) : null,
       !web && s.local && !s.asr_ready ? h('div.note.row', h('div.grow', h('strong', 'Mancano i modelli per lavorare su questo computer'), h('div.small', signedIn() ? 'Scaricali, oppure scegli il cloud nelle impostazioni.' : 'Scaricali, oppure accedi per usare il cloud.')), button('.main', 'Scegli i modelli', () => go('impostazioni/modelli'))) : null,
       !web && !s.local && !s.signed_in ? h('div.note.row', h('div.grow', 'Accedi per elaborare le riunioni nel cloud.'), button('.main', 'Accedi', () => local.post('signin'))) : null,
     ].filter(Boolean))

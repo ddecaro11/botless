@@ -53,7 +53,7 @@ func main() {
 	wapp := application.New(application.Options{
 		Name:        "Botless",
 		Description: "Note delle riunioni senza bot",
-		Logger:      logger,
+		Logger:      slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
 		Services:    []application.Service{application.NewService(sh.notify), application.NewService(sh)},
 		Assets: application.AssetOptions{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/local/") {

@@ -63,9 +63,10 @@ type Shell interface {
 
 // Desk is the controller.
 type Desk struct {
-	Core  *app.Core
-	Shell Shell
-	Log   *slog.Logger
+	update *Update // guarded by mu
+	Core   *app.Core
+	Shell  Shell
+	Log    *slog.Logger
 
 	mu          sync.Mutex
 	autoStarted bool          // the current recording started from a detected call
@@ -117,6 +118,7 @@ type State struct {
 	Backend   string          `json:"backend_url"`
 	Version   string          `json:"version"`
 	Outdated  bool            `json:"outdated"` // below the minimum the company allows
+	Update    *Update         `json:"update,omitempty"`
 }
 
 // New prepares the controller. OnMeeting, OnLevels and OnHeard have to be
@@ -136,6 +138,7 @@ func (d *Desk) Run(ctx context.Context) {
 	go d.watchCalls(ctx)
 	go d.tick(ctx)
 	go d.watchCalendar(ctx)
+	go d.watchUpdates(ctx)
 	d.applyShortcut()
 	if d.Core.Auth.SignedIn() {
 		if err := d.Core.Refresh(ctx); err != nil {
@@ -160,6 +163,9 @@ func (d *Desk) State() State {
 	}
 	d.mu.Lock()
 	st.Detected, st.Dictating = d.detected, d.dictation != nil
+	if !p.DisableUpdates {
+		st.Update = d.update
+	}
 	now := time.Now()
 	for i := range d.agenda {
 		if e := d.agenda[i]; e.End.After(now) && e.Start.Before(now.Add(12*time.Hour)) {

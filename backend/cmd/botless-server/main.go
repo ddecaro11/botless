@@ -100,7 +100,8 @@ func run() error {
 	} else if !dev {
 		return errors.New("SMTP_ADDR è obbligatorio: serve per i codici di accesso")
 	}
-	sc := server.Config{PublicURL: public, Dev: dev, DevLogin: os.Getenv("BOTLESS_DEV_LOGIN"), SelfHosted: os.Getenv("BOTLESS_SELF_HOSTED") == "1"}
+	sc := server.Config{PublicURL: public, Dev: dev, DevLogin: os.Getenv("BOTLESS_DEV_LOGIN"), SelfHosted: os.Getenv("BOTLESS_SELF_HOSTED") == "1",
+		ClientVersion: os.Getenv("BOTLESS_CLIENT_VERSION"), ClientURL: os.Getenv("BOTLESS_CLIENT_URL")}
 	if sc.SelfHosted {
 		sc.Plans = map[string]server.Plan{} // no limits
 	}

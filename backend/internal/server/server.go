@@ -33,6 +33,9 @@ type Config struct {
 	// SelfHosted says that a single company runs this server, so its cloud
 	// identity may be used for the models of its teams.
 	SelfHosted bool
+	// ClientVersion is the latest desktop program and ClientURL the page to
+	// get it from: programs that are older tell their user.
+	ClientVersion, ClientURL string
 	// Apps are the OAuth registrations with third-party services.
 	Apps map[string]App
 	// HTTP reaches those services; tests replace it.
@@ -82,6 +85,9 @@ func New(c Config, db *store.Store, p *pipeline.Pipeline, m mail.Sender) *Server
 }
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET /v1/app", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 200, map[string]string{"version": s.ClientVersion, "url": s.ClientURL})
+	})
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.DB.Ping(r.Context()); err != nil {
 			http.Error(w, "database", http.StatusServiceUnavailable)
