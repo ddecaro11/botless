@@ -1,0 +1,44 @@
+# Backend, database and HTTPS on one server.
+#   cp .env.example .env    # then fill it in
+#   docker compose up -d
+name: botless
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: botless
+      POSTGRES_DB: botless
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U botless
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://botless:${POSTGRES_PASSWORD}@db:5432/botless?sslmode=disable
+      BOTLESS_PUBLIC_URL: https://${BOTLESS_DOMAIN:?set it in .env}
+    volumes: [data:/data, models:/models]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      BOTLESS_DOMAIN: ${BOTLESS_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [server]
+    restart: unless-stopped
+volumes:
+  db:
+  data:
+  models:
+  caddy:

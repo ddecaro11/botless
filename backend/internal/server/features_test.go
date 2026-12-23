@@ -706,7 +706,7 @@ func TestImportMedia(t *testing.T) {
 	if d := m["duration_ms"].(float64); d < 69000 || d > 71000 {
 		t.Error(m)
 	}
-	if s := fmt.Sprint(a.do(200, "GET", "/v1/meetings/"+id+"/transcript", nil)); !strings.Contains(s, "speaker_1") || strings.Contains(s, "label:me") {
+	if s := fmt.Sprint(a.do(200, "GET", "/v1/meetings/"+id+"/transcript", nil)); !strings.Contains(s, "speaker_1") || !strings.Contains(s, "speaker_2") || strings.Contains(s, "label:me") {
 		t.Error(s[:200])
 	}
 	secret := filepath.Join(dir, "in.wav")

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,7 +84,7 @@ func TestInstall(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dir, "bin", "lib.so")); err != nil || string(b) != "program" {
 		t.Errorf("link: %q %v", b, err)
 	}
-	if st, err := os.Stat(filepath.Join(dir, "bin", "run")); err != nil || st.Mode()&0o100 == 0 {
+	if st, err := os.Stat(filepath.Join(dir, "bin", "run")); err != nil || runtime.GOOS != "windows" && st.Mode()&0o100 == 0 {
 		t.Error("the program is not executable")
 	}
 

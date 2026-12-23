@@ -1,0 +1,6 @@
+.git
+client
+**/dist
+**/bin
+backend/data
+deploy/.env

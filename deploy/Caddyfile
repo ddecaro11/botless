@@ -1,0 +1,7 @@
+{$BOTLESS_DOMAIN} {
+	encode gzip
+	reverse_proxy server:8787 {
+		# Answers of the assistant and live text arrive as they are written.
+		flush_interval -1
+	}
+}

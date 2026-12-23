@@ -208,9 +208,11 @@ func TestLocalMeeting(t *testing.T) {
 	f.call("POST", "/local/recording", Start{Title: "Offerta Rossi", Participants: []meeting.Participant{{Name: "Anna Rossi", Email: "anna@rossi.it"}}}, 200)
 	f.until(12 * time.Second)
 	if n := len(f.call("GET", "/local/live", nil, 200)["segments"].([]any)); n == 0 {
-		time.Sleep(300 * time.Millisecond) // the worker had no time yet
-		if len(f.call("GET", "/local/live", nil, 200)["segments"].([]any)) == 0 {
-			t.Error("no live transcript")
+		for i := 0; len(f.call("GET", "/local/live", nil, 200)["segments"].([]any)) == 0; i++ {
+			if i == 100 {
+				t.Fatal("no live transcript")
+			}
+			time.Sleep(30 * time.Millisecond) // the worker had no time yet
 		}
 	}
 	f.call("POST", "/local/recording/note", map[string]string{"text": "Chiedere lo sconto"}, 200)
@@ -284,7 +286,7 @@ func TestForgetTheLastMinutes(t *testing.T) {
 			}
 		}
 	}
-	if checked < 2*wav.Rate {
+	if checked < wav.Rate { // the last block may still be in memory
 		t.Fatalf("only %d samples to check", checked)
 	}
 	f.call("POST", "/local/recording/stop", nil, 200)

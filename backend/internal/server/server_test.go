@@ -50,6 +50,9 @@ func (fakeSTT) Transcribe(_ context.Context, pcm []int16, _ stt.Options) ([]stt.
 type fakeVoices struct{}
 
 func (fakeVoices) Diarize(_ context.Context, pcm []int16, _ int) ([]stt.Turn, error) {
+	if ms := wav.Ms(len(pcm)); ms > 60000 { // long ones have two people
+		return []stt.Turn{{StartMs: 0, EndMs: ms / 2, Speaker: 0}, {StartMs: ms / 2, EndMs: ms, Speaker: 1}}, nil
+	}
 	return []stt.Turn{{StartMs: 0, EndMs: wav.Ms(len(pcm)), Speaker: 0}}, nil
 }
 func (fakeVoices) Embed(pcm []int16) ([]float32, error) {

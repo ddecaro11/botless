@@ -8,3 +8,4 @@ client/dist/
 *.test
 backend/data/
 backend/botless-server
+deploy/.env

@@ -183,8 +183,8 @@ func (p *Pipeline) transcript(ctx context.Context, r *record) error {
 		}
 	}
 	inPerson := r.platform == "in_person" || r.source == "import"
-	voiceTrack := "system"
-	if inPerson {
+	voiceTrack := "system" // imported files are on it too
+	if r.platform == "in_person" {
 		voiceTrack = "mic"
 	}
 	p.progress(ctx, r.id, "transcribing", 55)
@@ -206,7 +206,7 @@ func (p *Pipeline) transcript(ctx context.Context, r *record) error {
 		for i := range turns {
 			turns[i].StartMs, turns[i].EndMs = tl.Real(turns[i].StartMs), tl.Real(turns[i].EndMs)
 		}
-		if inPerson {
+		if voiceTrack == "mic" {
 			in.MicTurns = turns
 		} else {
 			in.SystemTurns = turns
