@@ -93,16 +93,17 @@ type token struct {
 
 // Server is the mock backend. It implements http.Handler.
 type Server struct {
-	opts     Options
-	mu       sync.Mutex
-	codes    map[string]authCode
-	access   map[string]token
-	refresh  map[string]string // refresh token -> user
-	meetings map[string]*meeting
-	byClient map[string]string // owner/client_meeting_id -> id
-	uploads  int
-	mux      *http.ServeMux
-	now      func() time.Time
+	opts       Options
+	mu         sync.Mutex
+	codes      map[string]authCode
+	access     map[string]token
+	refresh    map[string]string // refresh token -> user
+	meetings   map[string]*meeting
+	byClient   map[string]string // owner/client_meeting_id -> id
+	uploads    int
+	redactions []Redaction
+	mux        *http.ServeMux
+	now        func() time.Time
 }
 
 // New returns a mock backend.
@@ -131,6 +132,7 @@ func New(opts Options) *Server {
 	s.mux.HandleFunc("GET /v1/meetings", s.auth(s.listMeetings))
 	s.mux.HandleFunc("GET /v1/meetings/{id}", s.auth(s.getMeeting))
 	s.mux.HandleFunc("DELETE /v1/meetings/{id}", s.auth(s.deleteMeeting))
+	s.mux.HandleFunc("POST /v1/meetings/{id}/redact", s.auth(s.redact))
 	s.mux.HandleFunc("PUT /v1/meetings/{id}/tracks/{track}/chunks/{seq}", s.auth(s.putChunk))
 	s.mux.HandleFunc("POST /v1/meetings/{id}/finalize", s.auth(s.finalize))
 	s.mux.HandleFunc("GET /v1/meetings/{id}/summary", s.auth(s.summary))
@@ -603,4 +605,40 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request, user string) {
 		},
 		"generated_at": s.now().UTC(),
 	})
+}
+
+// Redaction asked by the client.
+type Redaction struct {
+	Meeting string `json:"-"`
+	From    int64  `json:"from_ms"`
+	To      int64  `json:"to_ms"`
+}
+
+func (s *Server) redact(w http.ResponseWriter, r *http.Request, _ string) {
+	x := Redaction{Meeting: r.PathValue("id")}
+	if err := json.NewDecoder(r.Body).Decode(&x); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.redactions = append(s.redactions, x)
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Redactions received so far.
+func (s *Server) Redactions() []Redaction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Redaction(nil), s.redactions...)
+}
+
+// Meetings lists the ids of the meetings received.
+func (s *Server) Meetings() (ids []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.meetings {
+		ids = append(ids, id)
+	}
+	return ids
 }

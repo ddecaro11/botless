@@ -9,15 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ddecaro11/botless/core/process"
 	"github.com/ddecaro11/botless/core/stt"
 	"github.com/ddecaro11/botless/core/wav"
 )
-
-// Range of time the user asked to forget.
-type Range struct {
-	From int64 `json:"from_ms"`
-	To   int64 `json:"to_ms"`
-}
 
 type chunk struct {
 	Seq     int
@@ -26,65 +21,9 @@ type chunk struct {
 	Key     string
 }
 
-// run is a stretch of audio without holes.
-type run struct {
-	startMs int64
-	pcm     []int16
-}
-
-func (r run) endMs() int64 { return r.startMs + wav.Ms(len(r.pcm)) }
-
 // maxPass bounds how much audio one step transcribes, so that progress is
 // saved often and a restart loses little.
 const maxPass = 10 * 60 * wav.Rate
-
-// Silence overwrites with zeros the part of a chunk inside the ranges and
-// reports whether anything changed.
-func Silence(pcm []int16, startMs int64, rs []Range) bool {
-	changed := false
-	for _, r := range rs {
-		a := max(0, wav.Samples(r.From-startMs))
-		b := min(len(pcm), wav.Samples(r.To-startMs))
-		if a < b {
-			clear(pcm[a:b])
-			changed = true
-		}
-	}
-	return changed
-}
-
-// Forget drops what was said inside the ranges.
-func Forget(segs []stt.Segment, rs []Range) []stt.Segment {
-	for _, r := range rs {
-		out := []stt.Segment{}
-		for _, s := range segs {
-			if s.EndMs <= r.From || s.StartMs >= r.To {
-				out = append(out, s)
-				continue
-			}
-			var before, after []stt.Word
-			for _, w := range s.Words {
-				if w.EndMs <= r.From {
-					before = append(before, w)
-				} else if w.StartMs >= r.To {
-					after = append(after, w)
-				}
-			}
-			for _, ws := range [][]stt.Word{before, after} {
-				if len(ws) == 0 {
-					continue
-				}
-				var b strings.Builder
-				for _, w := range ws {
-					b.WriteString(w.Text)
-				}
-				out = append(out, stt.Segment{StartMs: ws[0].StartMs, EndMs: ws[len(ws)-1].EndMs, Text: strings.TrimSpace(b.String()), Words: ws, Language: s.Language})
-			}
-		}
-		segs = out
-	}
-	return segs
-}
 
 func (p *Pipeline) asrJob(ctx context.Context, key string, _ bool) error {
 	meeting, track, _ := strings.Cut(key, "/")
@@ -133,30 +72,23 @@ func (p *Pipeline) transcribe(ctx context.Context, meeting, track string, final 
 		if err != nil {
 			return err
 		}
-		if len(r.pcm) == 0 {
+		if len(r.PCM) == 0 {
 			return nil
 		}
-		cut := len(r.pcm)
+		cut := len(r.PCM)
 		if !more && !final {
 			if cut < 6*wav.Rate {
 				return nil
 			}
-			cut = quietPoint(r.pcm)
+			cut = process.QuietPoint(r.PCM)
 		}
-		segs, err := p.STT.Transcribe(ctx, r.pcm[:cut], opt)
+		segs, err := p.STT.Transcribe(ctx, r.PCM[:cut], opt)
 		if err != nil {
 			return fmt.Errorf("transcribe %s: %w", track, err)
 		}
-		for i := range segs {
-			segs[i].StartMs += r.startMs
-			segs[i].EndMs += r.startMs
-			for j := range segs[i].Words {
-				segs[i].Words[j].StartMs += r.startMs
-				segs[i].Words[j].EndMs += r.startMs
-			}
-		}
-		newPos := r.startMs + wav.Ms(cut)
-		if cut < len(r.pcm) {
+		process.Shift(segs, r.StartMs)
+		newPos := r.StartMs + wav.Ms(cut)
+		if cut < len(r.PCM) {
 			nextSeq, err = p.seqAt(ctx, meeting, track, newPos)
 			if err != nil {
 				return err
@@ -176,7 +108,7 @@ func (p *Pipeline) transcribe(ctx context.Context, meeting, track string, final 
 
 // load reads contiguous audio starting at pos. more says that something
 // follows: a pause, or the pass was full.
-func (p *Pipeline) load(ctx context.Context, meeting, track string, next int, pos int64) (r run, nextSeq int, more bool, err error) {
+func (p *Pipeline) load(ctx context.Context, meeting, track string, next int, pos int64) (r process.Run, nextSeq int, more bool, err error) {
 	rows, err := p.DB.Query(ctx, `SELECT seq, start_ms, duration_ms, blob_key FROM chunks WHERE meeting_id=$1 AND track=$2 AND seq >= $3 ORDER BY seq`, meeting, track, next)
 	if err != nil {
 		return r, 0, false, err
@@ -190,7 +122,7 @@ func (p *Pipeline) load(ctx context.Context, meeting, track string, next int, po
 		if c.Seq != nextSeq {
 			return r, nextSeq, false, nil // a chunk is late
 		}
-		if len(r.pcm) > 0 && (c.StartMs-r.endMs() > 50 || len(r.pcm) >= maxPass) {
+		if len(r.PCM) > 0 && (c.StartMs-r.EndMs() > 50 || len(r.PCM) >= maxPass) {
 			return r, nextSeq, true, nil
 		}
 		nextSeq++
@@ -212,10 +144,10 @@ func (p *Pipeline) load(ctx context.Context, meeting, track string, next int, po
 			}
 			pcm, start = pcm[skip:], pos
 		}
-		if len(r.pcm) == 0 {
-			r.startMs = start
+		if len(r.PCM) == 0 {
+			r.StartMs = start
 		}
-		r.pcm = append(r.pcm, pcm...)
+		r.PCM = append(r.PCM, pcm...)
 	}
 	return r, nextSeq, false, nil
 }
@@ -226,23 +158,10 @@ func (p *Pipeline) seqAt(ctx context.Context, meeting, track string, ms int64) (
 	return seq, err
 }
 
-// quietPoint finds where to cut without splitting a word: the quietest moment
-// of the last eight seconds.
-func quietPoint(pcm []int16) int {
-	const frame = wav.Rate / 5
-	best, level := len(pcm), 2.0
-	for a := max(wav.Rate, len(pcm)-8*wav.Rate); a+frame <= len(pcm); a += frame / 2 {
-		if l := wav.RMS(pcm[a : a+frame]); l <= level {
-			best, level = a+frame/2, l
-		}
-	}
-	return best
-}
-
 // save stores new segments unless somebody else advanced the track meanwhile.
 func (p *Pipeline) save(ctx context.Context, meeting, track string, oldSeq int, oldPos int64, seq int, pos int64, segs []stt.Segment) error {
 	return pgx.BeginFunc(ctx, p.DB.Pool, func(tx pgx.Tx) error {
-		var red []Range
+		var red []process.Range
 		err := tx.QueryRow(ctx, `SELECT redactions FROM meetings WHERE id=$1 FOR UPDATE`, meeting).Scan(&red)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Permanent{errors.New("meeting deleted")}
@@ -250,7 +169,7 @@ func (p *Pipeline) save(ctx context.Context, meeting, track string, oldSeq int, 
 		if err != nil {
 			return err
 		}
-		if segs = Forget(segs, red); segs == nil {
+		if segs = process.Forget(segs, red); segs == nil {
 			segs = []stt.Segment{}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE tracks SET next_seq=$5, pos_ms=$6, segments = segments || $7::jsonb

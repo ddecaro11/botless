@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"html/template"
 	"math/big"
 	"net/http"
 	"net/mail"
@@ -175,7 +176,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 		return
 	}
-	page(w, 200, "Collega "+a.name, consentTmpl, map[string]any{"App": a.name, "Email": u.Email, "Query": r.URL.RawQuery, "Host": hostOf(a.redirect), "Read": a.scope == "read",
+	page(w, 200, "Collega "+a.name, consentTmpl, map[string]any{"App": a.name, "Email": u.Email, "Action": template.URL("/oauth/authorize?" + r.URL.RawQuery), "Host": hostOf(a.redirect), "Read": a.scope == "read",
 		"Token": s.csrf(r)})
 }
 

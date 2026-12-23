@@ -25,6 +25,7 @@ type Backend interface {
 	UploadChunk(ctx context.Context, meetingID, track string, seq int, startMs, durationMs int64, wav []byte) (*api.ChunkAck, error)
 	Finalize(ctx context.Context, meetingID string, in api.FinalizeRequest) (*api.Meeting, error)
 	GetMeeting(ctx context.Context, meetingID string) (*api.Meeting, error)
+	Redact(ctx context.Context, meetingID string, fromMs, toMs int64) error
 }
 
 // Uploader is the background worker.
@@ -103,6 +104,9 @@ func (u *Uploader) pass(ctx context.Context) time.Duration {
 		if ctx.Err() != nil {
 			return 0
 		}
+		if m.Local {
+			continue // never leaves this computer
+		}
 		u.mu.Lock()
 		at := u.retryAt[m.ClientID]
 		u.mu.Unlock()
@@ -158,7 +162,12 @@ func (u *Uploader) step(ctx context.Context, m spool.Meeting) (time.Duration, er
 			return 0, err
 		}
 		if _, err := u.Backend.UploadChunk(ctx, m.ServerID, string(c.Track), c.Seq, c.StartMs, c.DurationMs, c.WAV); err != nil {
-			return 0, err
+			// Sent before, and silenced here since then: the redaction below
+			// takes care of the copy on the backend.
+			now, merr := u.Spool.Meeting(m.ClientID)
+			if !api.IsCode(err, "chunk_conflict") || merr != nil || len(now.Forgotten) == 0 {
+				return 0, err
+			}
 		}
 		if err := u.Spool.DeleteChunk(ref); err != nil {
 			return 0, err
@@ -166,7 +175,22 @@ func (u *Uploader) step(ctx context.Context, m spool.Meeting) (time.Duration, er
 		u.resetBackoff(m.ClientID) // progress: a later failure starts again from a short wait
 	}
 
-	if m.State != spool.StateFinalizing {
+	ended := m.State == spool.StateFinalizing // before the list of chunks was read, so it was complete
+	// After the chunks: one of them may have been read before the user deleted it.
+	if m, err = u.Spool.Meeting(m.ClientID); err != nil {
+		return 0, err
+	}
+	for m.Told < len(m.Forgotten) {
+		r := m.Forgotten[m.Told]
+		if err := u.Backend.Redact(ctx, m.ServerID, r.From, r.To); err != nil {
+			return 0, err
+		}
+		if m, err = u.Spool.Update(m.ClientID, func(x *spool.Meeting) error { x.Told++; return nil }); err != nil {
+			return 0, err
+		}
+	}
+
+	if !ended {
 		return 0, nil // still recording: new chunks will Kick us
 	}
 	last := map[string]int{}

@@ -89,6 +89,7 @@ func (s *Server) routes() {
 		}
 		_, _ = io.WriteString(w, "ok")
 	})
+	s.appRoutes()
 	s.authRoutes()
 	s.meetingRoutes()
 	s.folderRoutes()

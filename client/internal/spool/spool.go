@@ -24,6 +24,10 @@ import (
 	"botless/client/internal/audio"
 	"botless/client/internal/chunker"
 	"botless/client/internal/keystore"
+
+	"github.com/ddecaro11/botless/core/meeting"
+	"github.com/ddecaro11/botless/core/process"
+	"github.com/ddecaro11/botless/core/wav"
 )
 
 // State is where a meeting is in its local lifecycle.
@@ -38,16 +42,10 @@ const (
 )
 
 // Note is a note the user typed during the meeting.
-type Note struct {
-	OffsetMs int64  `json:"offset_ms"`
-	Text     string `json:"text"`
-}
+type Note = meeting.Note
 
 // Participant comes from the calendar event, if any.
-type Participant struct {
-	Name  string `json:"name,omitempty"`
-	Email string `json:"email,omitempty"`
-}
+type Participant = meeting.Participant
 
 // Meeting is the local record of a meeting.
 type Meeting struct {
@@ -67,6 +65,13 @@ type Meeting struct {
 	Notes           []Note              `json:"notes,omitempty"`
 	State           State               `json:"state"`
 	Error           string              `json:"error,omitempty"`
+	// Local meetings are processed on this computer and never uploaded.
+	Local   bool `json:"local,omitempty"`
+	Percent int  `json:"percent,omitempty"` // of the processing on the device
+	// Forgotten are the spans the user deleted; the first Told of them have
+	// already been deleted from the backend too.
+	Forgotten []process.Range `json:"forgotten,omitempty"`
+	Told      int             `json:"told,omitempty"`
 }
 
 // ChunkRef identifies a chunk waiting in the spool.
@@ -190,6 +195,10 @@ func (s *Spool) Meetings() ([]Meeting, error) {
 
 // PutChunk encrypts and stores a chunk.
 func (s *Spool) PutChunk(meetingID string, c chunker.Chunk) error {
+	return s.putChunk(meetingID, c, false)
+}
+
+func (s *Spool) putChunk(meetingID string, c chunker.Chunk, onlyReplace bool) error {
 	meta, err := json.Marshal(c)
 	if err != nil {
 		return err
@@ -198,16 +207,19 @@ func (s *Spool) PutChunk(meetingID string, c chunker.Chunk) error {
 	binary.BigEndian.PutUint32(plain, uint32(len(meta)))
 	plain = append(append(plain, meta...), c.WAV...)
 
-	nonce := make([]byte, s.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
+	ref := ChunkRef{MeetingID: meetingID, Track: c.Track, Seq: c.Seq}
+	sealed, err := s.Seal(plain, ref.aad())
+	if err != nil {
 		return err
 	}
-	ref := ChunkRef{MeetingID: meetingID, Track: c.Track, Seq: c.Seq}
-	sealed := s.aead.Seal(nonce, nonce, plain, []byte(ref.aad()))
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(s.chunkPath(ref)), 0o700); err != nil {
+	if onlyReplace {
+		if _, err := os.Stat(s.chunkPath(ref)); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(filepath.Dir(s.chunkPath(ref)), 0o700); err != nil {
 		return err
 	}
 	return writeAtomic(s.chunkPath(ref), sealed)
@@ -224,11 +236,7 @@ func (s *Spool) ReadChunk(ref ChunkRef) (chunker.Chunk, error) {
 	if err != nil {
 		return c, err
 	}
-	ns := s.aead.NonceSize()
-	if len(sealed) < ns {
-		return c, errors.New("spool: chunk file too short")
-	}
-	plain, err := s.aead.Open(nil, sealed[:ns], sealed[ns:], []byte(ref.aad()))
+	plain, err := s.Open(sealed, ref.aad())
 	if err != nil {
 		return c, fmt.Errorf("spool: decrypt %s: %w", ref.aad(), err)
 	}
@@ -326,4 +334,98 @@ func (s *Spool) Update(id string, fn func(*Meeting) error) (Meeting, error) {
 		return m, err
 	}
 	return m, writeAtomic(filepath.Join(s.meetingDir(id), "meeting.json"), b)
+}
+
+// Seal encrypts data; label ties it to its place.
+func (s *Spool) Seal(plain []byte, label string) ([]byte, error) {
+	nonce := make([]byte, s.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return s.aead.Seal(nonce, nonce, plain, []byte(label)), nil
+}
+
+// Open decrypts what Seal produced.
+func (s *Spool) Open(sealed []byte, label string) ([]byte, error) {
+	n := s.aead.NonceSize()
+	if len(sealed) < n {
+		return nil, errors.New("spool: file too short")
+	}
+	return s.aead.Open(nil, sealed[:n], sealed[n:], []byte(label))
+}
+
+// PutState saves the progress of the processing next to the meeting.
+func (s *Spool) PutState(id string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if b, err = s.Seal(b, id+"/state"); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeAtomic(filepath.Join(s.meetingDir(id), "state.bin"), b)
+}
+
+// State reads what PutState saved; nothing saved is not an error.
+func (s *Spool) State(id string, v any) error {
+	s.mu.Lock()
+	b, err := os.ReadFile(filepath.Join(s.meetingDir(id), "state.bin"))
+	s.mu.Unlock()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if b, err = s.Open(b, id+"/state"); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+// Forget silences a span of a meeting in the chunks still here and remembers
+// it for the ones already sent.
+func (s *Spool) Forget(id string, r process.Range) error {
+	if _, err := s.Update(id, func(m *Meeting) error {
+		m.Forgotten = append(m.Forgotten, r)
+		var notes []Note
+		for _, n := range m.Notes {
+			if n.OffsetMs < r.From || n.OffsetMs > r.To {
+				notes = append(notes, n)
+			}
+		}
+		m.Notes = notes
+		return nil
+	}); err != nil {
+		return err
+	}
+	refs, err := s.PendingChunks(id)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		c, err := s.ReadChunk(ref)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // sent meanwhile
+		}
+		if err != nil {
+			return err
+		}
+		if c.StartMs >= r.To || c.StartMs+c.DurationMs <= r.From {
+			continue
+		}
+		pcm, err := wav.Decode(c.WAV)
+		if err != nil {
+			return err
+		}
+		if process.Silence(pcm, c.StartMs, []process.Range{r}) {
+			c.WAV = wav.Encode(pcm)
+			if err := s.putChunk(id, c, true); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
 }

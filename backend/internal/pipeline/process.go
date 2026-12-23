@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -15,10 +12,10 @@ import (
 
 	"github.com/ddecaro11/botless/core/llm"
 	"github.com/ddecaro11/botless/core/meeting"
+	"github.com/ddecaro11/botless/core/process"
 	"github.com/ddecaro11/botless/core/stt"
 	"github.com/ddecaro11/botless/core/summary"
 	"github.com/ddecaro11/botless/core/transcript"
-	"github.com/ddecaro11/botless/core/wav"
 )
 
 type record struct {
@@ -127,8 +124,10 @@ func (p *Pipeline) process(ctx context.Context, id string, summaryOnly bool) err
 	if r.tr.Language != "" {
 		lang = r.tr.Language
 	}
-	tag, err := p.DB.Exec(ctx, `UPDATE meetings SET status='ready', progress=NULL, error=NULL, summary=$2, transcript=$3, language=$4, updated_at=now(),
-		title = CASE WHEN title ~ '^(Riunione|Meeting|Call) (del|of|on) ' AND $5 <> '' THEN $5 ELSE title END WHERE id=$1 AND status='processing'`,
+	// The title people chose stays, in the summary too; an automatic one is replaced.
+	const title = `CASE WHEN title ~ '^(Riunione|Meeting|Call) (del|of|on) ' AND $5::text <> '' THEN $5::text ELSE title END`
+	tag, err := p.DB.Exec(ctx, `UPDATE meetings SET status='ready', progress=NULL, error=NULL, transcript=$3, language=$4, updated_at=now(),
+		title = `+title+`, summary = jsonb_set($2::jsonb, '{title}', to_jsonb(`+title+`)) WHERE id=$1 AND status='processing'`,
 		id, res.Summary, r.tr, lang, res.Summary.Title)
 	if err != nil {
 		return err
@@ -196,16 +195,16 @@ func (p *Pipeline) transcript(ctx context.Context, r *record) error {
 		if err != nil {
 			return err
 		}
-		turns, err := p.Diarizer.Diarize(ctx, tl.pcm, 0)
+		turns, err := p.Diarizer.Diarize(ctx, tl.PCM, 0)
 		if err != nil {
 			return fmt.Errorf("diarize: %w", err)
 		}
 		turns = transcript.Clean(turns)
 		if r.voiceprints && p.Voice != nil {
-			voices = p.voices(tl.pcm, turns)
+			voices = process.Voices(p.Voice, tl.PCM, turns)
 		}
 		for i := range turns {
-			turns[i].StartMs, turns[i].EndMs = tl.real(turns[i].StartMs), tl.real(turns[i].EndMs)
+			turns[i].StartMs, turns[i].EndMs = tl.Real(turns[i].StartMs), tl.Real(turns[i].EndMs)
 		}
 		if inPerson {
 			in.MicTurns = turns
@@ -213,211 +212,45 @@ func (p *Pipeline) transcript(ctx context.Context, r *record) error {
 			in.SystemTurns = turns
 		}
 	}
-	segs := transcript.Build(in)
-	if err := p.correct(ctx, r.user, segs); err != nil {
+	t := process.Finish(in, r.hint)
+	t.MeetingID, r.tr = r.id, &t
+	rows, err := p.DB.Query(ctx, `SELECT d.word, d.replaces FROM dictionary d JOIN users u ON u.id=$1 WHERE d.user_id=$1 OR d.workspace_id=u.workspace_id`, r.user)
+	if err != nil {
 		return err
 	}
-	r.tr = &meeting.Transcript{MeetingID: r.id, Segments: segs, Language: transcript.Language(in.Mic, in.System)}
-	if r.tr.Segments == nil {
-		r.tr.Segments = []meeting.Segment{}
-	}
-	if r.tr.Language == "" {
-		r.tr.Language = transcript.Guess(segs)
-	}
-	if r.tr.Language == "" && r.hint != "auto" {
-		r.tr.Language = r.hint
-	}
-	if err := p.identify(ctx, r, voices); err != nil {
+	words, err := pgx.CollectRows(rows, pgx.RowToStructByPos[process.Entry])
+	if err != nil {
 		return err
 	}
-	_, err := p.DB.Exec(ctx, `UPDATE meetings SET transcript=$2, voices=$3 WHERE id=$1`, r.id, r.tr, voices)
+	process.Correct(words, t.Segments)
+	who := process.Who{Participants: r.participants, Me: r.me, InPerson: inPerson, Fixed: r.speakers, Voices: voices}
+	if len(voices) > 0 {
+		if rows, err = p.DB.Query(ctx, `SELECT name, email, embedding FROM voiceprints WHERE user_id=$1`, r.user); err != nil {
+			return err
+		}
+		if who.Known, err = pgx.CollectRows(rows, pgx.RowToStructByPos[process.Voice]); err != nil {
+			return err
+		}
+	}
+	process.Identify(t.Segments, who)
+	_, err = p.DB.Exec(ctx, `UPDATE meetings SET transcript=$2, voices=$3 WHERE id=$1`, r.id, r.tr, voices)
 	return err
 }
 
-// timeline is a whole track without its pauses, with the way back to real time.
-type timeline struct {
-	pcm    []int16
-	pieces []piece
-}
-
-type piece struct{ atMs, startMs int64 }
-
-func (t timeline) real(ms int64) int64 {
-	i := sort.Search(len(t.pieces), func(i int) bool { return t.pieces[i].atMs > ms }) - 1
-	if i < 0 {
-		return ms
-	}
-	return t.pieces[i].startMs + ms - t.pieces[i].atMs
-}
-
-func (p *Pipeline) timeline(ctx context.Context, id, track string) (timeline, error) {
-	var t timeline
+func (p *Pipeline) timeline(ctx context.Context, id, track string) (process.Timeline, error) {
+	var t process.Timeline
 	next, pos := 0, int64(0)
 	for {
 		r, n, more, err := p.load(ctx, id, track, next, pos)
 		if err != nil {
 			return t, err
 		}
-		if len(r.pcm) > 0 {
-			t.pieces = append(t.pieces, piece{wav.Ms(len(t.pcm)), r.startMs})
-			t.pcm = append(t.pcm, r.pcm...)
+		if len(r.PCM) > 0 {
+			t.Add(r)
 		}
 		if !more {
 			return t, nil
 		}
 		next = n
 	}
-}
-
-// voices computes a voiceprint per speaker from up to 20 s of their longest turns.
-func (p *Pipeline) voices(pcm []int16, turns []stt.Turn) map[string][]float32 {
-	by := map[int][]stt.Turn{}
-	for _, t := range turns {
-		by[t.Speaker] = append(by[t.Speaker], t)
-	}
-	out := map[string][]float32{}
-	for s, ts := range by {
-		sort.Slice(ts, func(i, j int) bool { return ts[i].EndMs-ts[i].StartMs > ts[j].EndMs-ts[j].StartMs })
-		var clip []int16
-		for _, t := range ts {
-			a, b := wav.Samples(t.StartMs), min(wav.Samples(t.EndMs), len(pcm))
-			if a < b {
-				clip = append(clip, pcm[a:b]...)
-			}
-			if len(clip) > 20*wav.Rate {
-				break
-			}
-		}
-		if len(clip) < 3*wav.Rate {
-			continue
-		}
-		if v, err := p.Voice.Embed(clip); err == nil {
-			out[fmt.Sprintf("speaker_%d", s+1)] = v
-		}
-	}
-	return out
-}
-
-// Cosine similarity.
-func Cosine(a, b []float32) float64 {
-	if len(a) != len(b) || len(a) == 0 {
-		return 0
-	}
-	var ab, aa, bb float64
-	for i := range a {
-		x, y := float64(a[i]), float64(b[i])
-		ab, aa, bb = ab+x*y, aa+x*x, bb+y*y
-	}
-	if aa == 0 || bb == 0 {
-		return 0
-	}
-	return ab / math.Sqrt(aa*bb)
-}
-
-// identify names the speakers it is sure about: the user's corrections first,
-// then voices heard in other meetings, then the only possible participant.
-func (p *Pipeline) identify(ctx context.Context, r *record, voices map[string][]float32) error {
-	names := map[string]meeting.Participant{}
-	labels := map[string]bool{}
-	for _, s := range r.tr.Segments {
-		if s.Speaker.Label != "me" {
-			labels[s.Speaker.Label] = true
-		}
-	}
-	for l, who := range r.speakers {
-		names[l] = who
-	}
-	if len(voices) > 0 {
-		rows, err := p.DB.Query(ctx, `SELECT name, email, embedding FROM voiceprints WHERE user_id=$1`, r.user)
-		if err != nil {
-			return err
-		}
-		type known struct {
-			Name, Email string
-			Vec         []float32
-		}
-		all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[known])
-		if err != nil {
-			return err
-		}
-		invited := map[string]bool{}
-		for _, x := range r.participants {
-			invited[strings.ToLower(x.Email)] = true
-			invited[strings.ToLower(x.Name)] = true
-		}
-		taken := map[string]bool{}
-		for label, v := range voices {
-			if _, ok := names[label]; ok {
-				continue
-			}
-			best, second, who := 0.0, 0.0, known{}
-			for _, k := range all {
-				// With a guest list, only the guests are candidates.
-				if len(r.participants) > 0 && !invited[strings.ToLower(k.Email)] && !invited[strings.ToLower(k.Name)] {
-					continue
-				}
-				if c := Cosine(v, k.Vec); c > best {
-					best, second, who = c, best, k
-				} else if c > second {
-					second = c
-				}
-			}
-			if best >= 0.6 && best-second >= 0.03 && !taken[who.Name] {
-				taken[who.Name] = true
-				names[label] = meeting.Participant{Name: who.Name, Email: who.Email}
-			}
-		}
-	}
-	var others []meeting.Participant
-	for _, x := range r.participants {
-		if !strings.EqualFold(x.Email, r.me.Email) || x.Email == "" {
-			others = append(others, x)
-		}
-	}
-	if len(others) == 1 && len(labels) == 1 && r.platform != "in_person" && r.source != "import" {
-		for l := range labels {
-			if _, ok := names[l]; !ok {
-				names[l] = others[0]
-			}
-		}
-	}
-	for i := range r.tr.Segments {
-		s := &r.tr.Segments[i].Speaker
-		if who, ok := names[s.Label]; ok {
-			s.Participant = &who
-		}
-	}
-	return nil
-}
-
-// correct applies the spellings of the user's dictionary.
-func (p *Pipeline) correct(ctx context.Context, user string, segs []meeting.Segment) error {
-	rows, err := p.DB.Query(ctx, `SELECT d.word, d.replaces FROM dictionary d JOIN users u ON u.id=$1 WHERE d.user_id=$1 OR d.workspace_id=u.workspace_id`, user)
-	if err != nil {
-		return err
-	}
-	type entry struct {
-		Word     string
-		Replaces []string
-	}
-	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[entry])
-	if err != nil {
-		return err
-	}
-	for _, e := range list {
-		wrong := []string{regexp.QuoteMeta(e.Word)}
-		for _, w := range e.Replaces {
-			if w = strings.TrimSpace(w); w != "" {
-				wrong = append(wrong, regexp.QuoteMeta(w))
-			}
-		}
-		re, err := regexp.Compile(`(?i)(^|[^\p{L}\p{N}])(` + strings.Join(wrong, "|") + `)($|[^\p{L}\p{N}])`)
-		if err != nil {
-			continue
-		}
-		for i := range segs {
-			segs[i].Text = re.ReplaceAllString(segs[i].Text, "${1}"+strings.ReplaceAll(e.Word, "$", "$$")+"${3}")
-		}
-	}
-	return nil
 }

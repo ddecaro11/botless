@@ -22,8 +22,9 @@ func tmpl(body string) *template.Template {
 }
 
 var (
-	messageTmpl = tmpl(`<p>{{.}}</p>`)
-	loginTmpl   = tmpl(`{{with .Error}}<p class="err" role="alert">{{.}}</p>{{end}}
+	messageTmpl   = tmpl(`<p>{{.}}</p>`)
+	connectedTmpl = tmpl(`<p>{{.}}</p><a class="b" href="/app/#/impostazioni/integrazioni">Apri Botless nel browser</a>`)
+	loginTmpl     = tmpl(`{{with .Error}}<p class="err" role="alert">{{.}}</p>{{end}}
 <form method="post" action="/login"><input type="hidden" name="next" value="{{.Next}}"><label for="e">Email</label>
 <input id="e" name="email" type="email" autocomplete="email" required autofocus><button>Continua</button></form>
 {{if .Providers}}<hr>{{end}}{{range .Providers}}<a class="b" href="/login/oidc/{{.ID}}?next={{$.Next}}">Continua con {{.Name}}</a>{{end}}`)
@@ -32,7 +33,7 @@ var (
 <label for="c">Codice</label><input id="c" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required autofocus><button>Accedi</button></form>
 <a class="b" href="/login?next={{.Next}}">Usa un altro indirizzo</a>`)
 	consentTmpl = tmpl(`<p><strong>{{.App}}</strong> ({{.Host}}) potrà {{if .Read}}leggere{{else}}leggere e modificare{{end}} le tue riunioni e le tue note come {{.Email}}.</p>
-<form method="post" action="/oauth/authorize?{{.Query}}"><input type="hidden" name="token" value="{{.Token}}"><button>Consenti</button><button class="alt" name="deny" value="1">Annulla</button></form>`)
+<form method="post" action="{{.Action}}"><input type="hidden" name="token" value="{{.Token}}"><button>Consenti</button><button class="alt" name="deny" value="1">Annulla</button></form>`)
 )
 
 func page(w http.ResponseWriter, status int, title string, t *template.Template, data any) {

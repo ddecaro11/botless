@@ -17,6 +17,8 @@ import (
 	"botless/client/internal/audio"
 	"botless/client/internal/chunker"
 	"botless/client/internal/spool"
+
+	"github.com/ddecaro11/botless/core/process"
 )
 
 // Recording states.
@@ -40,6 +42,7 @@ type StartOptions struct {
 	Template        string
 	CalendarEventID string
 	Participants    []spool.Participant
+	Local           bool // process on this computer
 }
 
 // Status is a snapshot for the UI.
@@ -49,6 +52,8 @@ type Status struct {
 	Title     string    `json:"title,omitempty"`
 	StartedAt time.Time `json:"started_at,omitzero"`
 	ElapsedMs int64     `json:"elapsed_ms"`
+	Platform  string    `json:"platform,omitempty"`
+	Local     bool      `json:"local,omitempty"`
 }
 
 // Levels are the recent RMS levels of both tracks, 0..1, for a VU meter.
@@ -127,6 +132,7 @@ func (r *Recorder) Start(opts StartOptions) (spool.Meeting, error) {
 		Participants:    opts.Participants,
 		StartedAt:       time.Now().UTC(),
 		State:           spool.StateRecording,
+		Local:           opts.Local,
 	}
 	if m.Title == "" {
 		m.Title = "Riunione del " + time.Now().Format("02/01/2006 15:04")
@@ -139,6 +145,9 @@ func (r *Recorder) Start(opts StartOptions) (spool.Meeting, error) {
 	if err != nil {
 		_ = r.Spool.DeleteMeeting(m.ClientID)
 		return m, err
+	}
+	if opts.Platform == "in_person" {
+		src = audio.MicOnly(src)
 	}
 	clock := r.Clock
 	if clock == nil {
@@ -255,7 +264,7 @@ func (r *Recorder) Status() Status {
 	}
 	return Status{
 		State: st, MeetingID: s.meeting.ClientID, Title: s.meeting.Title,
-		StartedAt: s.meeting.StartedAt, ElapsedMs: s.clock().Milliseconds(),
+		StartedAt: s.meeting.StartedAt, ElapsedMs: s.clock().Milliseconds(), Platform: s.meeting.Platform, Local: s.meeting.Local,
 	}
 }
 
@@ -322,6 +331,31 @@ func (r *Recorder) AddNote(text string) error {
 		return nil
 	})
 	return err
+}
+
+// Forget deletes the last part of the recording, here and, through the
+// uploader, on the backend.
+func (r *Recorder) Forget(last time.Duration) error {
+	r.mu.Lock()
+	s := r.cur
+	r.mu.Unlock()
+	if s == nil {
+		return ErrNoneActive
+	}
+	s.mu.Lock()
+	now := s.clock()
+	if !s.paused {
+		s.ch.Cut(now) // what is still in memory goes to disk, to be silenced there
+	}
+	s.mu.Unlock()
+	to := now.Milliseconds() + 1
+	if err := r.Spool.Forget(s.meeting.ClientID, process.Range{From: max(0, to-last.Milliseconds()), To: to}); err != nil {
+		return err
+	}
+	if r.OnChunk != nil {
+		r.OnChunk()
+	}
+	return nil
 }
 
 // Stop ends the recording and hands the meeting to the uploader.

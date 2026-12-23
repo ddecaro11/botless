@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -14,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ddecaro11/botless/backend/internal/store"
-	"github.com/ddecaro11/botless/core/llm"
 	"github.com/ddecaro11/botless/core/meeting"
 	"github.com/ddecaro11/botless/core/summary"
 	"github.com/ddecaro11/botless/core/transcript"
@@ -328,14 +328,6 @@ func (s *Server) libraryRoutes() {
 
 // --- quick actions on a summary ---
 
-var quick = map[string]string{
-	"shorter": "Rewrite the summary at about half its length, in Markdown, keeping every decision and action item.",
-	"tldr":    "Write a TL;DR of at most two sentences, plain text.",
-	"todo":    "Write only the to-do list in Markdown checkboxes (- [ ]), one per action item, with owner and due date when known.",
-	"slack":   "Write an update for a Slack channel: one line saying what the meeting was, then short bullets with •, then who does what. Use *bold* the Slack way and no Markdown headings.",
-	"email":   "Write a follow-up email to the participants: first line 'Oggetto: …' (in the meeting's language), blank line, then a short friendly body with decisions and next steps.",
-}
-
 func (s *Server) quickAction(w http.ResponseWriter, r *http.Request, u *User) error {
 	m, err := s.meeting(r.Context(), u, r.PathValue("id"))
 	if err != nil {
@@ -348,73 +340,25 @@ func (s *Server) quickAction(w http.ResponseWriter, r *http.Request, u *User) er
 	if err := decode(r, &in); err != nil {
 		return err
 	}
-	how, ok := quick[in.Action]
-	if !ok {
-		return invalid("Azione sconosciuta.")
-	}
 	sum, _, err := s.content(r.Context(), m)
 	if err != nil {
 		return err
 	}
-	md := summary.Markdown(*sum, m.StartedAt)
 	c, err := s.LLM(r.Context(), u.ID)
 	if err != nil {
 		return err
 	}
-	if c == nil {
-		text := plainAction(in.Action, *sum)
-		if text == "" {
-			return errNoModel
-		}
-		reply(w, 200, map[string]string{"text": text})
-		return nil
-	}
-	lang := sum.Language
-	if in.Language != "" {
-		lang = in.Language
-	}
-	text, err := c.Complete(r.Context(), llm.Request{
-		System: "You edit meeting summaries. Use only facts in the summary; never add anything. Reply with the text alone, in the language with code \"" + lang + "\".",
-		Prompt: how + "\n\n<summary>\n" + md + "\n</summary>", MaxTokens: 8000,
-	})
-	if err != nil {
+	text, err := summary.Quick(r.Context(), c, in.Action, in.Language, *sum, m.StartedAt)
+	switch {
+	case errors.Is(err, summary.ErrAction):
+		return invalid("Azione sconosciuta.")
+	case errors.Is(err, summary.ErrNoModel):
+		return errNoModel
+	case err != nil:
 		return modelError(err)
 	}
 	reply(w, 200, map[string]string{"text": strings.TrimSpace(text)})
 	return nil
-}
-
-// plainAction covers what needs no language model.
-func plainAction(action string, sum meeting.Summary) string {
-	var b strings.Builder
-	owner := func(a meeting.ActionItem) string {
-		if a.Owner == nil {
-			return ""
-		}
-		if a.Owner.Name != "" {
-			return " (" + a.Owner.Name + ")"
-		}
-		return " (" + a.Owner.Email + ")"
-	}
-	switch action {
-	case "todo":
-		for _, a := range sum.ActionItems {
-			fmt.Fprintf(&b, "- [ ] %s%s\n", a.Text, owner(a))
-		}
-	case "slack":
-		fmt.Fprintf(&b, "*%s*\n", sum.Title)
-		for _, d := range append(slices.Clone(sum.Decisions), sum.KeyPoints[:min(5, len(sum.KeyPoints))]...) {
-			fmt.Fprintf(&b, "• %s\n", d.Text)
-		}
-		for _, a := range sum.ActionItems {
-			fmt.Fprintf(&b, "☐ %s%s\n", a.Text, owner(a))
-		}
-	case "email":
-		if sum.FollowUpEmail != nil {
-			fmt.Fprintf(&b, "Oggetto: %s\n\n%s", sum.FollowUpEmail.Subject, sum.FollowUpEmail.Body)
-		}
-	}
-	return b.String()
 }
 
 // --- people and earlier meetings ---

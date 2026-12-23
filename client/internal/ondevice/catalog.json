@@ -1,0 +1,184 @@
+{
+ "version": 1,
+ "models": [
+  {
+   "id": "voices",
+   "kind": "support",
+   "name": "Riconoscimento delle voci",
+   "license": "MIT, Apache-2.0",
+   "files": [
+    {
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+     "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+     "size": 643854,
+     "to": "vad/silero_vad.onnx"
+    },
+    {
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+     "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+     "size": 6958444,
+     "to": "segmentation",
+     "unpack": "tar.bz2",
+     "keep": [
+      "model.onnx",
+      "LICENSE"
+     ]
+    },
+    {
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+     "sha256": "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+     "size": 28281165,
+     "to": "embedding/campplus.onnx"
+    }
+   ]
+  },
+  {
+   "id": "parakeet-v3",
+   "kind": "asr",
+   "name": "Parakeet v3",
+   "description": "Consigliato: 25 lingue europee, veloce anche senza scheda grafica.",
+   "license": "CC-BY-4.0",
+   "ram_gb": 4,
+   "files": [
+    {
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+     "sha256": "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+     "size": 488251891,
+     "to": "asr",
+     "unpack": "tar.bz2",
+     "keep": [
+      "*.int8.onnx",
+      "tokens.txt"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "whisper-turbo",
+   "kind": "asr",
+   "name": "Whisper turbo",
+   "description": "99 lingue. Più lento: adatto ai computer potenti.",
+   "license": "MIT",
+   "ram_gb": 8,
+   "files": [
+    {
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2",
+     "sha256": "b11acbbcd660b44a8e0df33724feb5aaa709cf65668f2823d59f656312544f22",
+     "size": 563790207,
+     "to": "asr",
+     "unpack": "tar.bz2",
+     "keep": [
+      "*.int8.onnx",
+      "*tokens.txt"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "whisper-small",
+   "kind": "asr",
+   "name": "Whisper small",
+   "description": "99 lingue, meno preciso, più leggero.",
+   "license": "MIT",
+   "ram_gb": 4,
+   "files": [
+    {
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2",
+     "sha256": "486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6",
+     "size": 639387718,
+     "to": "asr",
+     "unpack": "tar.bz2",
+     "keep": [
+      "*.int8.onnx",
+      "*tokens.txt"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "llama-darwin-arm64",
+   "kind": "runtime",
+   "name": "llama.cpp b12110",
+   "license": "MIT",
+   "os": "darwin",
+   "arch": "arm64",
+   "files": [
+    {
+     "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-macos-arm64.tar.gz",
+     "sha256": "4f5b8de12e0b9516658ca6a5764c6ffb3d7c659c3dd538556b1413c7b4050662",
+     "size": 16650691,
+     "to": "llama",
+     "unpack": "tar.gz"
+    }
+   ]
+  },
+  {
+   "id": "llama-darwin-amd64",
+   "kind": "runtime",
+   "name": "llama.cpp b12110",
+   "license": "MIT",
+   "os": "darwin",
+   "arch": "amd64",
+   "files": [
+    {
+     "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-macos-x64.tar.gz",
+     "sha256": "c8094268b6bf62f4998f0e45656fd9f5e2d4afb6b1cd0044d761db64be1dd47d",
+     "size": 12388601,
+     "to": "llama",
+     "unpack": "tar.gz"
+    }
+   ]
+  },
+  {
+   "id": "llama-windows-amd64",
+   "kind": "runtime",
+   "name": "llama.cpp b12110",
+   "license": "MIT",
+   "os": "windows",
+   "arch": "amd64",
+   "files": [
+    {
+     "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-vulkan-x64.zip",
+     "sha256": "9732a5e48887ca54d0bfe4af4324dc85fd56cd8cda19b52df3542fa6ebe6874f",
+     "size": 37661146,
+     "to": "llama",
+     "unpack": "zip"
+    }
+   ]
+  },
+  {
+   "id": "llama-windows-arm64",
+   "kind": "runtime",
+   "name": "llama.cpp b12110",
+   "license": "MIT",
+   "os": "windows",
+   "arch": "arm64",
+   "files": [
+    {
+     "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-cpu-arm64.zip",
+     "sha256": "f8d20fb07d0b499988ced8963afcd5ded2d2cdd9983b757fbc7e51c4abd722e8",
+     "size": 13197637,
+     "to": "llama",
+     "unpack": "zip"
+    }
+   ]
+  },
+  {
+   "id": "llama-linux-amd64",
+   "kind": "runtime",
+   "name": "llama.cpp b12110",
+   "license": "MIT",
+   "os": "linux",
+   "arch": "amd64",
+   "files": [
+    {
+     "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-ubuntu-vulkan-x64.tar.gz",
+     "sha256": "a5d741940956ec62e8783aee7e5a4c7c761af867d6f027c3277a51e1a3ac59b0",
+     "size": 35858360,
+     "to": "llama",
+     "unpack": "tar.gz"
+    }
+   ]
+  }
+ ]
+}

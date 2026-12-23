@@ -3,6 +3,8 @@ client/native/macos/build/
 client/Botless
 client/Botless.exe
 client/botless
+client/bin/
+client/dist/
 *.test
 backend/data/
 backend/botless-server

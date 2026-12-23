@@ -20,6 +20,34 @@ type Config struct {
 	AutoDetectCalls bool   `json:"auto_detect_calls"`
 	// ConsentMessage is pasted into the meeting chat to tell participants.
 	ConsentMessage string `json:"consent_message"`
+
+	// Processing: "auto" chooses by the hardware, "local" keeps the audio on
+	// this computer, "cloud" sends it to the backend.
+	Processing string `json:"processing"`
+	// SyncText sends the text of local meetings to the user's account.
+	SyncText    bool   `json:"sync_text"`
+	ASRModel    string `json:"asr_model"`
+	LLM         string `json:"llm"`
+	CustomURL   string `json:"custom_llm_url"`
+	CustomModel string `json:"custom_llm_model"`
+
+	CancelEcho  bool   `json:"cancel_echo"`
+	PostNotice  bool   `json:"post_notice"`  // write ConsentMessage in the call's chat
+	AutoStart   bool   `json:"auto_start"`   // open with the computer
+	Reminders   bool   `json:"reminders"`    // a minute before the meetings in the calendar
+	AutoRecord  bool   `json:"auto_record"`  // record detected calls without asking
+	Dictation   bool   `json:"dictation"`    // the global shortcut is on
+	DictateKey  string `json:"dictate_key"`  // e.g. CmdOrCtrl+Shift+Space
+	DictateTo   string `json:"dictate_to"`   // translate into this language
+	MarkdownDir string `json:"markdown_dir"` // copy of every meeting, when set
+
+	// Who uses this computer, when nobody signed in.
+	Name          string `json:"name"`
+	Email         string `json:"email"`
+	SummaryLang   string `json:"summary_language"`
+	LocalVoices   bool   `json:"voiceprints"`
+	Onboarded     bool   `json:"onboarded"`
+	SkippedUpdate string `json:"skipped_update,omitempty"`
 }
 
 // Default returns the settings used on first launch.
@@ -29,8 +57,13 @@ func Default() Config {
 		OAuthClientID:   "botless-desktop",
 		LanguageHint:    "auto",
 		Template:        "general",
-		ChunkSeconds:    30,
+		ChunkSeconds:    15,
 		AutoDetectCalls: true,
+		Processing:      "auto",
+		SyncText:        true,
+		CancelEcho:      true,
+		Reminders:       true,
+		DictateKey:      "CmdOrCtrl+Shift+Space",
 		ConsentMessage: "Ciao! Per non perdere nulla registro e trascrivo questa riunione con un assistente " +
 			"che non entra nella call. Se preferisci di no, dimmelo e interrompo.",
 	}
@@ -80,5 +113,9 @@ func Save(dir string, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
+	f := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(f+".tmp", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(f+".tmp", f)
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -179,7 +180,11 @@ func (c *client) authorize() (code, verifier string) {
 	if m == nil {
 		c.e.t.Fatalf("no consent page: %s", b)
 	}
-	r, err = c.web.PostForm(c.e.srv.URL+"/oauth/authorize?"+q.Encode(), url.Values{"token": {string(m[1])}})
+	action := regexp.MustCompile(`action="([^"]+)"`).FindStringSubmatch(string(b))
+	if action == nil {
+		c.e.t.Fatal("no form in the consent page")
+	}
+	r, err = c.web.PostForm(c.e.srv.URL+html.UnescapeString(action[1]), url.Values{"token": {string(m[1])}})
 	if err != nil {
 		c.e.t.Fatal(err)
 	}

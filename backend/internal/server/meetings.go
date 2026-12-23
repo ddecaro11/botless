@@ -18,9 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/ddecaro11/botless/backend/internal/pipeline"
 	"github.com/ddecaro11/botless/backend/internal/store"
 	"github.com/ddecaro11/botless/core/meeting"
+	"github.com/ddecaro11/botless/core/process"
 	"github.com/ddecaro11/botless/core/transcript"
 	"github.com/ddecaro11/botless/core/wav"
 )
@@ -527,7 +527,7 @@ func (s *Server) putChunk(w http.ResponseWriter, r *http.Request, u *User) error
 	put := false
 	err = pgx.BeginFunc(ctx, s.DB.Pool, func(tx pgx.Tx) error {
 		var status string
-		var red []pipeline.Range
+		var red []process.Range
 		// The lock orders this against finalize and redact.
 		if err := tx.QueryRow(ctx, `SELECT status, redactions FROM meetings WHERE id=$1 FOR UPDATE`, id).Scan(&status, &red); err != nil {
 			return err
@@ -539,7 +539,7 @@ func (s *Server) putChunk(w http.ResponseWriter, r *http.Request, u *User) error
 		if status != "recording" {
 			return &Error{409, "meeting_not_recording", "La riunione è già stata chiusa.", false, nil}
 		}
-		if pipeline.Silence(pcm, start, red) {
+		if process.Silence(pcm, start, red) {
 			body = wav.Encode(pcm)
 		}
 		if err := s.DB.Blobs.Put(ctx, key, body); err != nil {
@@ -573,7 +573,7 @@ func (s *Server) forgetFrom(w http.ResponseWriter, r *http.Request, u *User) err
 	if err := s.DB.QueryRow(r.Context(), `SELECT coalesce(max(start_ms + duration_ms), 0) FROM chunks WHERE meeting_id=$1`, r.PathValue("id")).Scan(&end); err != nil {
 		return err
 	}
-	if err := s.erase(r.Context(), u, r.PathValue("id"), pipeline.Range{From: from, To: max(end, from)}); err != nil {
+	if err := s.erase(r.Context(), u, r.PathValue("id"), process.Range{From: from, To: max(end, from)}); err != nil {
 		return err
 	}
 	w.WriteHeader(204)
@@ -583,7 +583,7 @@ func (s *Server) forgetFrom(w http.ResponseWriter, r *http.Request, u *User) err
 // redact forgets a span of the meeting: audio already here, audio that still
 // has to arrive, and words already recognized.
 func (s *Server) redact(w http.ResponseWriter, r *http.Request, u *User) error {
-	var in pipeline.Range
+	var in process.Range
 	if err := decode(r, &in); err != nil {
 		return err
 	}
@@ -597,7 +597,7 @@ func (s *Server) redact(w http.ResponseWriter, r *http.Request, u *User) error {
 	return nil
 }
 
-func (s *Server) erase(ctx context.Context, u *User, id string, in pipeline.Range) error {
+func (s *Server) erase(ctx context.Context, u *User, id string, in process.Range) error {
 	m, err := s.own(ctx, u, id)
 	if err != nil {
 		return err
@@ -605,7 +605,7 @@ func (s *Server) erase(ctx context.Context, u *User, id string, in pipeline.Rang
 	return pgx.BeginFunc(ctx, s.DB.Pool, func(tx pgx.Tx) error {
 		var status string
 		var tr *meeting.Transcript
-		if err := tx.QueryRow(ctx, `UPDATE meetings SET redactions = redactions || $2::jsonb, updated_at=now() WHERE id=$1 RETURNING status, transcript`, m.ID, []pipeline.Range{in}).Scan(&status, &tr); err != nil {
+		if err := tx.QueryRow(ctx, `UPDATE meetings SET redactions = redactions || $2::jsonb, updated_at=now() WHERE id=$1 RETURNING status, transcript`, m.ID, []process.Range{in}).Scan(&status, &tr); err != nil {
 			return err
 		}
 		if status == "processing" {
@@ -632,7 +632,7 @@ func (s *Server) erase(ctx context.Context, u *User, id string, in pipeline.Rang
 			if err != nil {
 				return err
 			}
-			if pipeline.Silence(pcm, h.Start, []pipeline.Range{in}) {
+			if process.Silence(pcm, h.Start, []process.Range{in}) {
 				if err := s.DB.Blobs.Put(ctx, h.Key, wav.Encode(pcm)); err != nil {
 					return err
 				}
@@ -646,7 +646,7 @@ func (s *Server) erase(ctx context.Context, u *User, id string, in pipeline.Rang
 			if len(segs) == 0 {
 				continue
 			}
-			if _, err := tx.Exec(ctx, `UPDATE tracks SET segments=$3 WHERE meeting_id=$1 AND track=$2`, m.ID, track, pipeline.Forget(segs, []pipeline.Range{in})); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE tracks SET segments=$3 WHERE meeting_id=$1 AND track=$2`, m.ID, track, process.Forget(segs, []process.Range{in})); err != nil {
 				return err
 			}
 		}

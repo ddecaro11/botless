@@ -109,7 +109,7 @@ func (c *Client) once(ctx context.Context, r request, out any, refresh bool) (in
 		return 0, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return resp.StatusCode, err
 	}
@@ -127,6 +127,10 @@ func (c *Client) once(ctx context.Context, r request, out any, refresh bool) (in
 			e.RetryAfter = time.Duration(s) * time.Second
 		}
 		return resp.StatusCode, e
+	}
+	if raw, ok := out.(*[]byte); ok {
+		*raw = body
+		return resp.StatusCode, nil
 	}
 	if out != nil && len(body) > 0 {
 		if err := json.Unmarshal(body, out); err != nil {
@@ -229,5 +233,34 @@ func (c *Client) GetTranscript(ctx context.Context, meetingID string) (*Transcri
 // DeleteMeeting deletes the meeting with its audio, transcript and summary.
 func (c *Client) DeleteMeeting(ctx context.Context, meetingID string) error {
 	_, err := c.do(ctx, request{method: http.MethodDelete, path: "/v1/meetings/" + url.PathEscape(meetingID)}, nil)
+	return err
+}
+
+// Redact deletes a span of a meeting.
+func (c *Client) Redact(ctx context.Context, meetingID string, fromMs, toMs int64) error {
+	r, err := jsonRequest(http.MethodPost, "/v1/meetings/"+url.PathEscape(meetingID)+"/redact", map[string]int64{"from_ms": fromMs, "to_ms": toMs})
+	if err == nil {
+		_, err = c.do(ctx, r, nil)
+	}
+	return err
+}
+
+// Do makes any other call of the API; in and out may be nil. An out of type
+// *[]byte receives the body as it is.
+func (c *Client) Do(ctx context.Context, method, path string, in, out any) error {
+	r := request{method: method, path: path}
+	if in != nil {
+		var err error
+		if r, err = jsonRequest(method, path, in); err != nil {
+			return err
+		}
+	}
+	_, err := c.do(ctx, r, out)
+	return err
+}
+
+// Raw sends a body of another type.
+func (c *Client) Raw(ctx context.Context, method, path, contentType string, body []byte, out any) error {
+	_, err := c.do(ctx, request{method: method, path: path, body: body, contentType: contentType}, out)
 	return err
 }

@@ -1,0 +1,2 @@
+*.sig -text
+client/internal/ondevice/catalog.* -text

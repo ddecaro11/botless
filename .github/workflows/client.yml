@@ -27,10 +27,12 @@ jobs:
           cache-dependency-path: client/go.sum
       - name: Librerie di sistema (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq libgtk-4-dev libwebkitgtk-6.0-dev
+        run: sudo apt-get update -q && sudo apt-get install -yq libgtk-4-dev libwebkitgtk-6.0-dev libxtst-dev
       - name: Modulo Swift (macOS)
         if: runner.os == 'macOS'
         run: ./native/macos/build.sh
+      - name: Programmi di supporto
+        run: ./native/helpers.sh bin
       - run: go vet ./...
       - run: go test ./...
-      - run: go build -o bin/ .
+      - run: go build -o bin/ . ./cmd/botless

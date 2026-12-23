@@ -149,6 +149,13 @@ func (c *Chunker) Resume(at time.Duration) {
 	c.paused = false
 }
 
+// Cut emits what every track holds, without interrupting the recording.
+func (c *Chunker) Cut(at time.Duration) {
+	if !c.paused {
+		c.closeSegment(at)
+	}
+}
+
 // Flush ends the recording at time at and returns the last seq emitted per
 // track (-1 if the track produced no chunk).
 func (c *Chunker) Flush(at time.Duration) map[audio.Track]int {

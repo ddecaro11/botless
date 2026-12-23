@@ -3,7 +3,13 @@
 // object of the contract.
 package api
 
-import "time"
+import (
+	"time"
+
+	"botless/client/internal/policy"
+
+	"github.com/ddecaro11/botless/core/meeting"
+)
 
 // Meeting statuses as the backend reports them.
 const (
@@ -15,12 +21,21 @@ const (
 
 // Me is GET /v1/me.
 type Me struct {
-	ID       string     `json:"id"`
-	Email    string     `json:"email"`
-	Name     string     `json:"name"`
-	Plan     string     `json:"plan"` // free | pro | team
-	Limits   Limits     `json:"limits"`
-	Settings MeSettings `json:"settings"`
+	ID        string        `json:"id"`
+	Email     string        `json:"email"`
+	Name      string        `json:"name"`
+	Plan      string        `json:"plan"` // free | pro | team
+	Limits    Limits        `json:"limits"`
+	Workspace *Workspace    `json:"workspace,omitempty"`
+	Policy    policy.Policy `json:"policy"`
+	Settings  MeSettings    `json:"settings"`
+}
+
+// Workspace is the team of the user.
+type Workspace struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
 }
 
 type Limits struct {
@@ -32,13 +47,17 @@ type Limits struct {
 type MeSettings struct {
 	DefaultLanguage string `json:"default_language"` // "auto" or BCP 47
 	DefaultTemplate string `json:"default_template"`
+	SummaryLanguage string `json:"summary_language"`
+	Voiceprints     bool   `json:"voiceprints"`
 }
 
-// Participant of a meeting, usually from the calendar.
-type Participant struct {
-	Name  string `json:"name,omitempty"`
-	Email string `json:"email,omitempty"`
-}
+// Types shared with the backend.
+type (
+	Participant = meeting.Participant
+	Note        = meeting.Note
+	Summary     = meeting.Summary
+	Transcript  = meeting.Transcript
+)
 
 // AudioFormat declares what the chunks will contain.
 type AudioFormat struct {
@@ -98,12 +117,6 @@ type ChunkAck struct {
 	Duplicate bool   `json:"duplicate"`
 }
 
-// Note typed by the user during the meeting.
-type Note struct {
-	OffsetMs int64  `json:"offset_ms"`
-	Text     string `json:"text"`
-}
-
 // FinalizeRequest is POST /v1/meetings/{id}/finalize.
 type FinalizeRequest struct {
 	EndedAt    time.Time      `json:"ended_at"`
@@ -116,68 +129,6 @@ type FinalizeRequest struct {
 type MeetingList struct {
 	Items      []Meeting `json:"items"`
 	NextCursor string    `json:"next_cursor,omitempty"`
-}
-
-// TimeRef points at a span of the transcript.
-type TimeRef struct {
-	StartMs int64 `json:"start_ms"`
-	EndMs   int64 `json:"end_ms"`
-}
-
-// SummaryItem is a key point or a decision.
-type SummaryItem struct {
-	Text string    `json:"text"`
-	Refs []TimeRef `json:"refs"`
-}
-
-// ActionItem is a task that came out of the meeting.
-type ActionItem struct {
-	Text    string       `json:"text"`
-	Owner   *Participant `json:"owner,omitempty"`
-	DueDate string       `json:"due_date,omitempty"` // YYYY-MM-DD
-	Refs    []TimeRef    `json:"refs"`
-}
-
-// FollowUpEmail is a draft the user can send.
-type FollowUpEmail struct {
-	Subject string `json:"subject"`
-	Body    string `json:"body"`
-}
-
-// Summary is GET /v1/meetings/{id}/summary.
-type Summary struct {
-	MeetingID     string         `json:"meeting_id"`
-	Language      string         `json:"language"`
-	Template      string         `json:"template"`
-	Title         string         `json:"title"`
-	Overview      string         `json:"overview"`
-	KeyPoints     []SummaryItem  `json:"key_points"`
-	Decisions     []SummaryItem  `json:"decisions"`
-	ActionItems   []ActionItem   `json:"action_items"`
-	FollowUpEmail *FollowUpEmail `json:"follow_up_email,omitempty"`
-	GeneratedAt   time.Time      `json:"generated_at"`
-}
-
-// Speaker of a transcript segment.
-type Speaker struct {
-	Label       string       `json:"label"` // "me", "speaker_1", ...
-	Track       string       `json:"track"`
-	Participant *Participant `json:"participant,omitempty"`
-}
-
-// Segment of the transcript.
-type Segment struct {
-	Speaker Speaker `json:"speaker"`
-	StartMs int64   `json:"start_ms"`
-	EndMs   int64   `json:"end_ms"`
-	Text    string  `json:"text"`
-}
-
-// Transcript is GET /v1/meetings/{id}/transcript.
-type Transcript struct {
-	MeetingID string    `json:"meeting_id"`
-	Language  string    `json:"language"`
-	Segments  []Segment `json:"segments"`
 }
 
 // ErrorBody is the "error" object of every error response.

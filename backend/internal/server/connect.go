@@ -504,5 +504,5 @@ func (s *Server) connectCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.DB.Audit(r.Context(), u.Workspace, u.ID, "connection.create", p.ID, clientIP(r))
-	page(w, 200, p.Name+" collegato", messageTmpl, "Fatto: puoi chiudere questa pagina e tornare a Botless.")
+	page(w, 200, p.Name+" collegato", connectedTmpl, "Fatto: puoi chiudere questa pagina e tornare a Botless.")
 }
