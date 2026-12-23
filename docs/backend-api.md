@@ -1,14 +1,14 @@
 # Contratto client–backend
 
-Questo documento descrive cosa il client desktop si aspetta dal backend: autenticazione, endpoint, formati, errori e tempi. Il client lo implementa in `client/internal/api` e `client/internal/auth`. Il backend finto in `client/internal/mockbackend` lo implementa lato server ed è il riferimento eseguibile: in caso di dubbio, il comportamento del mock è quello atteso.
+Questo documento descrive l'API v1: autenticazione, endpoint, formati, errori e tempi. La usano il client desktop, l'app web e chi si integra con Botless. Il client lo implementa in `client/internal/api` e `client/internal/auth`. Il backend finto in `client/internal/mockbackend` lo implementa lato server ed è il riferimento eseguibile: in caso di dubbio, il comportamento del mock è quello atteso.
 
-Versione del contratto: **v1** · Stato: bozza da rivedere con il team backend.
+Versione del contratto: **v1** · Stato: implementato in [`backend/`](../backend/README.md).
 
 ## In breve
 
 1. L'utente accede con **OAuth 2.0 Authorization Code + PKCE**, con redirect su loopback (`http://127.0.0.1:<porta>/callback`).
 2. All'avvio della registrazione il client crea la riunione con `POST /v1/meetings`.
-3. Durante la riunione il client invia l'audio a **blocchi di 30 secondi**, su **due tracce separate** (`mic` = l'utente, `system` = gli altri partecipanti), con `PUT /v1/meetings/{id}/tracks/{track}/chunks/{seq}`.
+3. Durante la riunione il client invia l'audio a **blocchi** (15 secondi di norma, 10 dal browser), su **due tracce separate** (`mic` = l'utente, `system` = gli altri partecipanti), con `PUT /v1/meetings/{id}/tracks/{track}/chunks/{seq}`.
 4. A fine riunione il client chiama `POST /v1/meetings/{id}/finalize`.
 5. Il client interroga `GET /v1/meetings/{id}` ogni 2 secondi finché lo stato è `ready`, poi legge `GET /v1/meetings/{id}/summary` e, se richiesto, `/transcript`.
 
@@ -18,7 +18,7 @@ Ogni chiamata che modifica dati è **idempotente**: il client ripete le richiest
 client                                   backend
   │  POST /v1/meetings                      │  crea la riunione (idempotente su client_meeting_id)
   │────────────────────────────────────────▶│
-  │  PUT .../tracks/mic/chunks/0            │  ogni 30 s, per ciascuna traccia
+  │  PUT .../tracks/mic/chunks/0            │  a ogni blocco, per ciascuna traccia
   │  PUT .../tracks/system/chunks/0         │  (trascrizione incrementale consigliata)
   │  ...                                    │
   │  POST .../finalize  {last_seq}          │  verifica di avere tutti i blocchi
@@ -461,25 +461,104 @@ Codici usati:
 - Chiama `finalize` solo dopo aver ricevuto conferma per tutti i blocchi.
 - Non ripete richieste che hanno ricevuto un errore definitivo.
 
-## Prossime estensioni previste
+## Oltre la registrazione
 
-Non servono per l'MVP ma il contratto è pensato per accoglierle senza rotture:
+Gli endpoint qui sotto completano il prodotto. Le liste rispondono sempre `{"items": [...]}`; le date senza ora sono `AAAA-MM-GG`; le eliminazioni rispondono `204`. Il mock ne implementa solo una parte: per questi il riferimento è `backend/internal/server`, con i suoi test.
 
-- **Codec compressi** (FLAC, Opus) negoziati con `audio.codec`.
-- **Eventi in tempo reale** (Server-Sent Events su `GET /v1/meetings/{id}/events`) al posto del polling.
-- **Trascrizione live** durante la call, per l'assistente in tempo reale (PRD, RF-14).
-- **Cancellazione degli ultimi minuti** (PRD, RF-04): `DELETE .../tracks/{track}/chunks?from_ms=...`.
-- **Ricerca** sulle riunioni passate (PRD, RF-12): `GET /v1/search?q=...`.
-- **Export** verso CRM e altri strumenti (PRD, RF-16 e RF-17), gestiti dal backend.
+### Chi può chiamare
+
+| Credenziale | Come si ottiene | Note |
+| --- | --- | --- |
+| Token OAuth | `/oauth/authorize` e `/oauth/token` | Ambito `meetings` oppure `read` (sola lettura). Altri client si registrano con `POST /oauth/register` |
+| Chiave API `bk_…` | `POST /v1/api_keys` | Nell'header `Authorization: Bearer`. Non può creare altre chiavi |
+| Cookie dell'app web | `/login` | Solo dalla stessa origine: le richieste che modificano devono avere l'header `X-Botless` |
+
+### Riunioni
+
+| Endpoint | Cosa fa |
+| --- | --- |
+| `PATCH /v1/meetings/{id}` | Cambia `title`, `folder_id`, `notes`, `participants` |
+| `DELETE /v1/meetings/{id}/tracks/{track}/chunks?from_ms=` | Cancella una traccia da un istante in poi |
+| `POST /v1/meetings/{id}/redact` | Dimentica un intervallo `{"from_ms", "to_ms"}` su tutte le tracce, anche nell'audio che deve ancora arrivare |
+| `POST /v1/meetings/{id}/retry` | Ripete un'elaborazione non riuscita |
+| `PUT /v1/meetings/{id}/summary` | Salva il riassunto modificato a mano |
+| `POST /v1/meetings/{id}/summary` | Riscrive il riassunto con un altro `template` |
+| `GET /v1/meetings/{id}/transcript?format=` | Trascrizione: senza `format` in JSON, oppure `txt`, `srt`, `vtt` |
+| `GET /v1/meetings/{id}/markdown?transcript=1` | Riunione in Markdown |
+| `PUT /v1/meetings/{id}/speakers/{label}` | Dice di chi è una voce: `{"name", "email"}` |
+| `GET /v1/meetings/{id}/live` | Testo riconosciuto finora: `{"meeting_id", "segments"}` |
+| `GET /v1/meetings/{id}/events` | Server-Sent Events: `meeting` (stato), `transcript` (testo dal vivo), `deleted` |
+| `POST /v1/meetings/{id}/suggestions` | Durante la call: punto della situazione, domande da fare, questioni aperte |
+| `POST /v1/meetings/{id}/actions` | Azione rapida: `action` tra `shorter`, `tldr`, `todo`, `slack`, `email`; `language` facoltativa. Risponde `{"text"}` |
+| `GET /v1/meetings/{id}/context` | Riunioni precedenti con le stesse persone |
+| `PATCH /v1/meetings/{id}/action_items/{n}` | Segna fatta (`{"done": true}`) la cosa da fare numero `n`, da 0 |
+| `GET /v1/tasks?all=1` | Cose da fare di tutte le riunioni; senza `all` solo quelle aperte |
+| `PUT /v1/local_meetings/{client_id}` | Salva il testo di una riunione elaborata sul computer: `summary` e `transcript` completi, mai l'audio |
+
+### Ricerca, domande e note
+
+| Endpoint | Cosa fa |
+| --- | --- |
+| `GET /v1/search?q=&from=&to=&participant=&meeting_id=` | Passaggi di trascrizioni, riassunti e note, con `kind` e `start_ms` |
+| `POST /v1/chats`, `POST /v1/chats/{id}` | Domanda all'assistente: `{"text", "meeting_id", "time_zone"}`. Risponde in Server-Sent Events: `text` (pezzi di risposta), poi `done` con il messaggio, oppure `error` |
+| `POST /v1/chats/{id}/actions/{action}` | Approva o rifiuta (`{"approve"}`) un'azione proposta. L'assistente non scrive mai da solo |
+| `GET /v1/chats`, `GET`, `DELETE /v1/chats/{id}` | Conversazioni |
+| `GET`, `POST /v1/notes`; `GET`, `PATCH`, `DELETE /v1/notes/{id}` | Note in Markdown: `title`, `body`, `meeting_id`, `folder_id` |
+| `GET`, `POST /v1/folders`; `PATCH`, `DELETE /v1/folders/{id}` | Cartelle: `name`, `parent_id`, `shared` (con il team), `team_can_edit` |
+| `GET /v1/people`, `GET /v1/people/{email}` | Persone incontrate e riunioni fatte insieme |
+
+### Personalizzazione
+
+| Endpoint | Cosa fa |
+| --- | --- |
+| `PATCH /v1/me` | `name` e `settings`: `default_language`, `default_template`, `summary_language`, `keep_audio_days`, `voiceprints` |
+| `GET`, `POST /v1/templates`; `PUT`, `DELETE /v1/templates/{id}` | Tipi di riassunto: `name`, `instructions`, `sections: [{"title", "prompt"}]`, `shared` |
+| `GET /v1/dictionary`; `PUT`, `DELETE /v1/dictionary/{word}` | Parole da scrivere bene, con `replaces` (forme sbagliate) e `shared` |
+| `GET /v1/voiceprints`; `DELETE /v1/voiceprints/{id}` | Voci riconosciute. Esistono solo se l'utente ha attivato `voiceprints`; disattivandolo si cancellano |
+| `POST /v1/dictation?language=&clean=1&translate=` | WAV fino a 5 minuti nel corpo; risponde `{"text"}`, ripulito con `clean` e tradotto nella lingua di `translate` |
+| `POST /v1/imports?title=` | File audio o video nel corpo, oppure JSON `{"url", "title"}`. Risponde `202` con la riunione |
+| `POST /v1/imports/notes?source=` | Note da un CSV (Granola o altri con colonne per titolo e testo). Ripetere aggiorna, non duplica |
+| `GET /v1/app` | Ultima versione del programma desktop: `{"version", "url"}`. Senza accesso |
+
+### Condivisione e integrazioni
+
+| Endpoint | Cosa fa |
+| --- | --- |
+| `GET`, `POST /v1/meetings/{id}/shares`; `DELETE …/shares/{share}` | `kind`: `link`, `domain` o `invite`; `target`, `role` (`viewer` o `editor`), `include_transcript`, `expires_at`, `message`. Risponde con l'`url`; eliminare revoca |
+| `GET /v1/calendar/events?from=&to=` | Eventi dei calendari collegati. `409` se non ce n'è nessuno |
+| `GET /v1/connections` | Servizi, con `status` (`none`, `ok`, `expired`), `connect_url` per collegarli con OAuth e `manual_fields` per farlo con un token |
+| `PUT`, `PATCH`, `DELETE /v1/connections/{provider}` | Collega con un token; cambia `target`, `auto` (esporta ogni riunione), `tasks`; scollega |
+| `GET /v1/connections/{provider}/targets` | Dove si può esportare: canali, progetti, pagine |
+| `GET`, `POST /v1/meetings/{id}/exports` | Esportazioni fatte; `{"provider", "action_items": [0, 2]}` ne avvia una. Ripetere non crea doppioni |
+| `GET`, `POST /v1/api_keys`; `DELETE /v1/api_keys/{id}` | `name`, `scope` (`read` o `meetings`), `expires_in_days`. La chiave si vede solo alla creazione |
+| `GET`, `POST /v1/webhooks`; `DELETE /v1/webhooks/{id}` | `url` e `events`: `meeting.ready`, `meeting.failed`, `meeting.deleted` |
+| `POST /mcp` | Server MCP (Streamable HTTP) per gli assistenti AI, con OAuth |
+
+**Webhook.** Il corpo è `{"event", "created_at", "meeting"}`. Per verificarlo, calcola HMAC-SHA256 di `<t>.<corpo>` con il segreto e confrontalo con `v1` nell'header `X-Botless-Signature: t=<secondi>,v1=<hex>`; scarta le consegne con `t` troppo vecchio. `X-Botless-Delivery` resta uguale nei nuovi tentativi: serve a riconoscere i doppioni.
+
+### Team
+
+Servono i ruoli `owner` o `admin`, tranne che per leggere il team e i suoi membri.
+
+| Endpoint | Cosa fa |
+| --- | --- |
+| `POST`, `GET`, `PATCH /v1/workspace` | Crea il team, lo legge, ne cambia `name` e `policy` |
+| `GET /v1/workspace/members`; `PATCH`, `DELETE …/members/{id}` | Persone e ruoli |
+| `GET`, `POST /v1/workspace/invitations`; `DELETE …/invitations/{email}` | Inviti |
+| `PUT`, `DELETE /v1/workspace/domains/{domain}` | Dominio aziendale, da verificare con un record DNS TXT |
+| `PUT /v1/workspace/sso` | `type`: `oidc` (`issuer`, `client_id`, `client_secret`) o `saml` (`metadata`) |
+| `POST`, `DELETE /v1/workspace/scim_token` | Attiva SCIM 2.0 su `/scim/v2` |
+| `PUT /v1/workspace/llm` | Modello nel cloud dell'azienda: `bedrock`, `azure` o `vertex`, senza chiavi |
+| `GET /v1/workspace/audit?before=` | Registro delle azioni degli amministratori |
+
+La `policy` è descritta in [`mdm.md`](mdm.md). Altri codici di errore: `policy_violation` (403, una regola aziendale lo vieta), `forbidden` (403), `not_configured` (501, il server non ha quella funzione), `llm_unavailable` (501, nessun modello linguistico configurato), `llm_refused` e `llm_truncated` (422).
 
 ## Provare il contratto in locale
 
 ```bash
 cd client
-go run ./cmd/mockbackend                          # backend finto su 127.0.0.1:8787
-go run ./cmd/botless-cli -synthetic -speed 20 -duration 2m
+go run ./cmd/mockbackend          # backend finto su 127.0.0.1:8787
+BOTLESS_BACKEND_URL=http://127.0.0.1:8787 go run ./cmd/botless -dir /tmp/prova -synthetic ui
 ```
 
-La CLI accede, registra due minuti di audio sintetico (in 6 secondi), invia i blocchi, chiude la riunione e stampa il riassunto. Con `-fail-every 4` il backend finto fa fallire un blocco su quattro, per provare i nuovi tentativi.
-
-Per verificare un backend reale contro il contratto, si può puntare la CLI al suo indirizzo con `BOTLESS_BACKEND_URL=https://...` (serve un flusso di accesso che non richieda un form, oppure un token già salvato).
+Il secondo comando stampa l'indirizzo dell'interfaccia, da aprire nel browser. Con `-fail-every 4` il backend finto fa fallire un blocco su quattro, per provare i nuovi tentativi. Il backend vero si avvia come descritto nel suo [README](../backend/README.md).
