@@ -100,16 +100,24 @@ func run() error {
 	} else if !dev {
 		return errors.New("SMTP_ADDR è obbligatorio: serve per i codici di accesso")
 	}
-	sc := server.Config{PublicURL: public, Dev: dev, DevLogin: os.Getenv("BOTLESS_DEV_LOGIN")}
+	sc := server.Config{PublicURL: public, Dev: dev, DevLogin: os.Getenv("BOTLESS_DEV_LOGIN"), SelfHosted: os.Getenv("BOTLESS_SELF_HOSTED") == "1"}
+	if sc.SelfHosted {
+		sc.Plans = map[string]server.Plan{} // no limits
+	}
 	if id := os.Getenv("GOOGLE_CLIENT_ID"); id != "" {
 		sc.Providers = append(sc.Providers, server.Google(id, os.Getenv("GOOGLE_CLIENT_SECRET")))
 	}
 	if id := os.Getenv("MICROSOFT_CLIENT_ID"); id != "" {
 		sc.Providers = append(sc.Providers, server.Microsoft(id, os.Getenv("MICROSOFT_CLIENT_SECRET")))
 	}
+	sc.Apps = map[string]server.App{}
+	for _, id := range []string{"google", "microsoft", "hubspot", "salesforce", "notion", "slack", "jira", "linear", "asana", "github"} {
+		if c := os.Getenv(strings.ToUpper(id) + "_CLIENT_ID"); c != "" {
+			sc.Apps[id] = server.App{ID: c, Secret: os.Getenv(strings.ToUpper(id) + "_CLIENT_SECRET")}
+		}
+	}
 	srv := server.New(sc, db, pipe, m)
 	srv.DefaultLLM = def
-	pipe.LLM = srv.LLM
 
 	heavy, _ := strconv.Atoi(env("BOTLESS_WORKERS", "2"))
 	workers := make(chan struct{})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -24,6 +25,12 @@ type Config struct {
 	Project  string `json:"project,omitempty"`  // Google Cloud
 	Resource string `json:"resource,omitempty"` // Azure OpenAI
 	Context  int    `json:"context,omitempty"`
+	// RoleARN is the role a company lets this server assume on AWS;
+	// ExternalID ties the role to that company.
+	RoleARN    string `json:"role_arn,omitempty"`
+	ExternalID string `json:"external_id,omitempty"`
+	Tenant     string `json:"tenant,omitempty"`    // Entra directory of the company
+	ClientID   string `json:"client_id,omitempty"` // Entra application
 }
 
 // FromEnv reads LLM_*.
@@ -40,6 +47,8 @@ func FromEnv() Config {
 	return c
 }
 
+var resource = regexp.MustCompile(`^[a-zA-Z0-9-]+$`)
+
 // Build returns the client, or nil for "none".
 func Build(ctx context.Context, c Config) (llm.Client, error) {
 	switch c.Provider {
@@ -52,17 +61,17 @@ func Build(ctx context.Context, c Config) (llm.Client, error) {
 		}
 		return llm.NewClaude(c.Model, true, opts...), nil
 	case "bedrock":
-		return cloud.Bedrock(ctx, c.Model, c.Region), nil
+		return cloud.Bedrock(ctx, c.Model, c.Region, c.RoleARN, c.ExternalID)
 	case "vertex":
 		if c.Project == "" {
 			return nil, errors.New("vertex: manca il progetto")
 		}
 		return cloud.Vertex(ctx, c.Model, c.Region, c.Project), nil
 	case "azure":
-		if c.Resource == "" || c.Model == "" {
+		if !resource.MatchString(c.Resource) || c.Model == "" {
 			return nil, errors.New("azure: servono risorsa e modello (deployment)")
 		}
-		return cloud.Azure(c.Resource, c.Model, c.Key), nil
+		return cloud.Azure(c.Resource, c.Model, c.Key, c.Tenant, c.ClientID), nil
 	case "openai":
 		if c.Model == "" {
 			return nil, errors.New("openai: manca il modello")

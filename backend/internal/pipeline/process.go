@@ -183,7 +183,7 @@ func (p *Pipeline) transcript(ctx context.Context, r *record) error {
 			return err
 		}
 	}
-	inPerson := r.platform == "in_person"
+	inPerson := r.platform == "in_person" || r.source == "import"
 	voiceTrack := "system"
 	if inPerson {
 		voiceTrack = "mic"
@@ -374,7 +374,7 @@ func (p *Pipeline) identify(ctx context.Context, r *record, voices map[string][]
 			others = append(others, x)
 		}
 	}
-	if len(others) == 1 && len(labels) == 1 && r.platform != "in_person" {
+	if len(others) == 1 && len(labels) == 1 && r.platform != "in_person" && r.source != "import" {
 		for l := range labels {
 			if _, ok := names[l]; !ok {
 				names[l] = others[0]
@@ -392,7 +392,7 @@ func (p *Pipeline) identify(ctx context.Context, r *record, voices map[string][]
 
 // correct applies the spellings of the user's dictionary.
 func (p *Pipeline) correct(ctx context.Context, user string, segs []meeting.Segment) error {
-	rows, err := p.DB.Query(ctx, `SELECT word, replaces FROM dictionary WHERE user_id=$1`, user)
+	rows, err := p.DB.Query(ctx, `SELECT d.word, d.replaces FROM dictionary d JOIN users u ON u.id=$1 WHERE d.user_id=$1 OR d.workspace_id=u.workspace_id`, user)
 	if err != nil {
 		return err
 	}

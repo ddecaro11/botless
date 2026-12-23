@@ -98,7 +98,7 @@ func (p *Pipeline) transcribe(ctx context.Context, meeting, track string, final 
 	var hint, status string
 	var participants, words []byte
 	err := p.DB.QueryRow(ctx, `SELECT m.language_hint, m.status, m.participants,
-		(SELECT coalesce(json_agg(word), '[]') FROM dictionary d WHERE d.user_id = m.user_id) FROM meetings m WHERE id = $1`, meeting).Scan(&hint, &status, &participants, &words)
+		(SELECT coalesce(json_agg(word), '[]') FROM dictionary d WHERE d.user_id = m.user_id OR d.workspace_id = (SELECT workspace_id FROM users WHERE id = m.user_id)) FROM meetings m WHERE id = $1`, meeting).Scan(&hint, &status, &participants, &words)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

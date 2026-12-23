@@ -48,7 +48,7 @@ const (
 )
 
 // heavy jobs use the CPU or a paid provider; the others must not wait for them.
-var heavy = map[string]bool{"asr": true, "process": true}
+var heavy = map[string]bool{"asr": true, "process": true, "import": true}
 
 // Permanent marks an error that trying again cannot fix.
 type Permanent struct{ Err error }
@@ -192,6 +192,7 @@ func (p *Pipeline) sweep(ctx context.Context) error {
 		`DELETE FROM tokens WHERE expires_at < now() - interval '1 day'`,
 		`DELETE FROM oauth_codes WHERE expires_at < now()`,
 		`DELETE FROM login_codes WHERE expires_at < now()`,
+		`DELETE FROM sso_requests WHERE expires_at < now()`,
 		`DELETE FROM shares WHERE expires_at < now() - interval '30 days'`,
 	} {
 		if _, err := p.DB.Exec(ctx, q); err != nil {

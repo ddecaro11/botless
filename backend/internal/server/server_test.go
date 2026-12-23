@@ -82,7 +82,7 @@ func setup(t *testing.T) *env {
 	if base == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
-	safehttp.AllowPrivate = true
+	t.Parallel()
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, base)
 	if err != nil {
@@ -572,3 +572,5 @@ func TestLiveEvents(t *testing.T) {
 		t.Error("no live transcript")
 	}
 }
+
+func init() { safehttp.AllowPrivate = true }

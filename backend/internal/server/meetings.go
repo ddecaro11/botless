@@ -138,19 +138,27 @@ type Meeting struct {
 	Progress, Error                                                          json.RawMessage
 	Folder                                                                   *string
 	CanEdit                                                                  bool
+	// Transcript is false for people who were given only the summary.
+	Transcript bool
 }
 
 const meetingColumns = `m.id, m.user_id, m.client_meeting_id, m.title, m.status, m.platform, m.source, m.language, m.template, m.started_at, m.ended_at, m.duration_ms,
-	m.participants, m.notes, coalesce(m.progress, 'null'), coalesce(m.error, 'null'), m.folder_id, (m.user_id = $1 OR coalesce(f.team_can_edit, false))`
+	m.participants, m.notes, coalesce(m.progress, 'null'), coalesce(m.error, 'null'), m.folder_id,
+	(m.user_id = $1 OR coalesce(f.team_can_edit, false) OR coalesce(sh.editor, false)), (m.user_id = $1 OR f.id IS NOT NULL OR coalesce(sh.transcript, false))`
 
-// visible joins what decides who sees a meeting: its owner, and the team when
-// it is in a shared folder. $1 is the user, $2 the workspace.
-const visible = ` FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id AND f.workspace_id IS NOT NULL AND f.workspace_id = $2 WHERE (m.user_id = $1 OR f.id IS NOT NULL)`
+// visible joins what decides who sees a meeting: its owner, the team when it
+// is in a shared folder, and the people or domains it was shared with. $1 is
+// the user, $2 the workspace.
+const visible = ` FROM meetings m LEFT JOIN folders f ON f.id = m.folder_id AND f.workspace_id IS NOT NULL AND f.workspace_id = $2
+	LEFT JOIN LATERAL (SELECT bool_or(s.role = 'editor') AS editor, bool_or(s.include_transcript) AS transcript FROM shares s JOIN users me ON me.id = $1
+		WHERE s.meeting_id = m.id AND (s.expires_at IS NULL OR s.expires_at > now())
+		AND (s.kind = 'invite' AND s.target = lower(me.email) OR s.kind = 'domain' AND s.target = split_part(lower(me.email), '@', 2))) sh ON true
+	WHERE (m.user_id = $1 OR f.id IS NOT NULL OR sh.editor IS NOT NULL)`
 
 func scanMeeting(row pgx.CollectableRow) (*Meeting, error) {
 	m := &Meeting{}
 	err := row.Scan(&m.ID, &m.Owner, &m.ClientID, &m.Title, &m.Status, &m.Platform, &m.Source, &m.Language, &m.Template, &m.StartedAt, &m.EndedAt, &m.DurationMs,
-		&m.Participants, &m.Notes, &m.Progress, &m.Error, &m.Folder, &m.CanEdit)
+		&m.Participants, &m.Notes, &m.Progress, &m.Error, &m.Folder, &m.CanEdit, &m.Transcript)
 	return m, err
 }
 
@@ -174,7 +182,10 @@ func (s *Server) own(ctx context.Context, u *User, id string) (*Meeting, error) 
 func (m *Meeting) view() map[string]any {
 	v := map[string]any{
 		"id": m.ID, "client_meeting_id": m.ClientID, "title": m.Title, "status": m.Status, "platform": m.Platform, "source": m.Source, "template": m.Template,
-		"started_at": m.StartedAt.UTC(), "duration_ms": m.DurationMs, "participants": m.Participants, "notes": m.Notes, "can_edit": m.CanEdit,
+		"started_at": m.StartedAt.UTC(), "duration_ms": m.DurationMs, "participants": m.Participants, "notes": m.Notes, "can_edit": m.CanEdit, "can_read_transcript": m.Transcript,
+	}
+	if !m.Transcript {
+		delete(v, "notes")
 	}
 	if m.EndedAt != nil {
 		v["ended_at"] = m.EndedAt.UTC()
@@ -452,6 +463,7 @@ func (s *Server) deleteMeeting(w http.ResponseWriter, r *http.Request, u *User) 
 		return err
 	}
 	s.DB.Audit(r.Context(), u.Workspace, u.ID, "meeting.delete", m.ID, clientIP(r))
+	s.notify(r.Context(), u.ID, "meeting.deleted", m.ID)
 	w.WriteHeader(204)
 	return nil
 }
@@ -772,6 +784,9 @@ func (s *Server) rewriteSummary(w http.ResponseWriter, r *http.Request, u *User)
 	if in.Template == "" {
 		in.Template = m.Template
 	}
+	if m.Source == "local" && u.Policy.Processing == "local" {
+		return s.policyAllows(u, nil, "cloud")
+	}
 	if err := s.reprocess(r.Context(), m, m.ID+"/summary", ", template=$2", in.Template); err != nil {
 		return err
 	}
@@ -837,6 +852,9 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, u *User) 
 	if err != nil {
 		return err
 	}
+	if !m.Transcript {
+		return errForbidden
+	}
 	_, tr, err := s.content(r.Context(), m)
 	if err != nil {
 		return err
@@ -861,6 +879,9 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, u *User) 
 
 // live is the transcript as far as it goes, before voices are told apart.
 func (s *Server) live(ctx context.Context, m *Meeting) ([]meeting.Segment, error) {
+	if !m.Transcript {
+		return nil, errForbidden
+	}
 	mic, err := s.Pipe.Heard(ctx, m.ID, "mic")
 	if err != nil {
 		return nil, err
@@ -869,7 +890,7 @@ func (s *Server) live(ctx context.Context, m *Meeting) ([]meeting.Segment, error
 	if err != nil {
 		return nil, err
 	}
-	out := transcript.Build(transcript.Input{Mic: mic, System: sys, InPerson: m.Platform == "in_person"})
+	out := transcript.Build(transcript.Input{Mic: mic, System: sys, InPerson: m.Platform == "in_person" || m.Source == "import"})
 	if out == nil {
 		out = []meeting.Segment{}
 	}
@@ -886,6 +907,9 @@ func (s *Server) nameSpeaker(w http.ResponseWriter, r *http.Request, u *User) er
 	var who meeting.Participant
 	if err := decode(r, &who); err != nil {
 		return err
+	}
+	if !m.Transcript {
+		return errForbidden
 	}
 	label := r.PathValue("label")
 	who.Name, who.Email = strings.TrimSpace(who.Name), strings.TrimSpace(who.Email)

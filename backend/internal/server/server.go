@@ -30,6 +30,13 @@ type Config struct {
 	// OIDC providers of the sign-in page.
 	Providers []OIDC
 	Plans     map[string]Plan
+	// SelfHosted says that a single company runs this server, so its cloud
+	// identity may be used for the models of its teams.
+	SelfHosted bool
+	// Apps are the OAuth registrations with third-party services.
+	Apps map[string]App
+	// HTTP reaches those services; tests replace it.
+	HTTP *http.Client
 }
 
 // Plan limits; zero means unlimited.
@@ -51,6 +58,9 @@ type Server struct {
 	hub   hub
 	limit limiter
 	oidc  discovery
+	llmMu sync.Mutex
+	llms  map[string]llm.Client
+	txt   func(domain string) []string // DNS, in tests
 }
 
 // New wires the routes.
@@ -58,7 +68,15 @@ func New(c Config, db *store.Store, p *pipeline.Pipeline, m mail.Sender) *Server
 	if c.Plans == nil {
 		c.Plans = DefaultPlans
 	}
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: 60 * time.Second}
+	}
 	s := &Server{Config: c, DB: db, Pipe: p, Mail: m, mux: http.NewServeMux()}
+	p.LLM = s.LLM
+	p.OnReady = s.onReady
+	p.Handle("webhook", s.webhookJob)
+	p.Handle("export", s.exportJob)
+	p.Handle("import", s.importJob)
 	s.routes()
 	return s
 }
@@ -74,6 +92,18 @@ func (s *Server) routes() {
 	s.authRoutes()
 	s.meetingRoutes()
 	s.folderRoutes()
+	s.libraryRoutes()
+	s.searchRoutes()
+	s.chatRoutes()
+	s.connectRoutes()
+	s.exportRoutes()
+	s.calendarRoutes()
+	s.workspaceRoutes()
+	s.scimRoutes()
+	s.samlRoutes()
+	s.developerRoutes()
+	s.mcpRoutes()
+	s.importRoutes()
 }
 
 // ServeHTTP implements http.Handler.
@@ -209,8 +239,10 @@ func (s *Server) api(pattern string, h handler) {
 	})
 }
 
-func decode(r *http.Request, v any) error {
-	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 4<<20))
+func decode(r *http.Request, v any) error { return decodeMax(r, v, 4<<20) }
+
+func decodeMax(r *http.Request, v any, limit int64) error {
+	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, limit))
 	if err != nil {
 		return &Error{413, "invalid_request", "Richiesta troppo grande.", false, nil}
 	}
@@ -261,6 +293,3 @@ func (l *limiter) takeAt(key string, rate, burst float64) time.Duration {
 	b.tokens--
 	return 0
 }
-
-// LLM returns the model that works for a user.
-func (s *Server) LLM(ctx context.Context, user string) (llm.Client, error) { return s.DefaultLLM, nil }

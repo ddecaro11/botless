@@ -19,7 +19,10 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/lib/betafallback"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/anthropics/anthropic-sdk-go/v2/vertex"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"github.com/ddecaro11/botless/core/llm"
 )
@@ -31,8 +34,9 @@ func fallback(model string) option.RequestOption {
 }
 
 // Bedrock uses the AWS default credential chain: instance or pod role, SSO, or
-// AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE.
-func Bedrock(ctx context.Context, model, region string) *llm.Claude {
+// AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE. With a role, that identity
+// assumes it: this is how a company grants access without handing out keys.
+func Bedrock(ctx context.Context, model, region, role, externalID string) (*llm.Claude, error) {
 	if model == "" {
 		model = "global.anthropic.claude-opus-5-6"
 	}
@@ -40,8 +44,20 @@ func Bedrock(ctx context.Context, model, region string) *llm.Claude {
 	if region != "" {
 		opts = append(opts, config.WithRegion(region))
 	}
+	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if role != "" {
+		cfg.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), role, func(o *stscreds.AssumeRoleOptions) {
+			o.RoleSessionName = "botless"
+			if externalID != "" {
+				o.ExternalID = &externalID
+			}
+		}))
+	}
 	prefix := model[:strings.LastIndex(model, ".")+1]
-	return llm.NewClaude(model, false, fallback(prefix+"claude-opus-4-8"), bedrock.WithLoadDefaultConfig(ctx, opts...))
+	return llm.NewClaude(model, false, fallback(prefix+"claude-opus-4-8"), bedrock.WithConfig(cfg)), nil
 }
 
 // Vertex uses Google's application default credentials, which include workload
@@ -55,19 +71,21 @@ func Vertex(ctx context.Context, model, region, project string) *llm.Claude {
 
 // Azure returns an Azure OpenAI deployment. With an empty key the identity
 // comes from Entra workload identity (AZURE_TENANT_ID, AZURE_CLIENT_ID,
-// AZURE_FEDERATED_TOKEN_FILE).
-func Azure(resource, deployment, key string) *llm.OpenAI {
+// AZURE_FEDERATED_TOKEN_FILE); tenant and client replace the first two.
+func Azure(resource, deployment, key, tenant, client string) *llm.OpenAI {
 	o := &llm.OpenAI{
 		BaseURL: fmt.Sprintf("https://%s.openai.azure.com/openai/deployments/%s", resource, deployment),
 		Model:   deployment, APIKey: key, AzureVersion: "2024-10-21",
 	}
 	if key == "" {
-		o.Token = (&entra{}).token
+		o.Token = (&entra{tenant: tenant, client: client}).token
 	}
 	return o
 }
 
 type entra struct {
+	tenant, client string
+
 	mu      sync.Mutex
 	value   string
 	expires time.Time
@@ -79,7 +97,13 @@ func (e *entra) token(ctx context.Context) (string, error) {
 	if time.Until(e.expires) > 2*time.Minute {
 		return e.value, nil
 	}
-	tenant, client, file := os.Getenv("AZURE_TENANT_ID"), os.Getenv("AZURE_CLIENT_ID"), os.Getenv("AZURE_FEDERATED_TOKEN_FILE")
+	tenant, client, file := e.tenant, e.client, os.Getenv("AZURE_FEDERATED_TOKEN_FILE")
+	if tenant == "" {
+		tenant = os.Getenv("AZURE_TENANT_ID")
+	}
+	if client == "" {
+		client = os.Getenv("AZURE_CLIENT_ID")
+	}
 	if tenant == "" || client == "" || file == "" {
 		return "", errors.New("azure: set an API key or AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_FEDERATED_TOKEN_FILE")
 	}
