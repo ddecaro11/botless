@@ -35,7 +35,9 @@ jobs:
         run: ./native/helpers.sh bin
       - name: Librerie per i test (Windows)
         if: runner.os == 'Windows'
-        run: echo "$(go list -m -f '{{.Dir}}' github.com/k2-fsa/sherpa-onnx-go-windows)\\lib\\x86_64-pc-windows-gnu" >> "$GITHUB_PATH"
+        run: |
+          go mod download
+          echo "$(go list -m -f '{{.Dir}}' github.com/k2-fsa/sherpa-onnx-go-windows)\\lib\\x86_64-pc-windows-gnu" >> "$GITHUB_PATH"
       - run: go vet ./...
       - run: go test ./...
       - name: NSIS (Windows)
