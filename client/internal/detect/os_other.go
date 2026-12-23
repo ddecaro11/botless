@@ -12,3 +12,5 @@ func platformMicUsers(context.Context) ([]MicUser, error) {
 }
 
 func platformWindowTitles(context.Context) ([]Window, error) { return nil, nil }
+
+func platformChanges(context.Context) <-chan struct{} { return nil }

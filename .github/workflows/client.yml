@@ -1,0 +1,36 @@
+name: client
+on:
+  push:
+    paths: ["client/**", "core/**", ".github/workflows/client.yml"]
+concurrency:
+  group: client-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: client/go.mod
+          cache-dependency-path: client/go.sum
+      - name: Librerie di sistema (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Modulo Swift (macOS)
+        if: runner.os == 'macOS'
+        run: ./native/macos/build.sh
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o bin/ .

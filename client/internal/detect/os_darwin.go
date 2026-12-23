@@ -128,3 +128,10 @@ func platformWindowTitles(context.Context) ([]Window, error) {
 	}
 	return out, nil
 }
+
+// platformChanges registers Core Audio listeners (detect_darwin.c) that fire
+// when a process appears or starts/stops capturing input. They live as long
+// as the app.
+func platformChanges(ctx context.Context) <-chan struct{} {
+	return listenCoreAudio(ctx)
+}

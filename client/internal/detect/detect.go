@@ -3,8 +3,10 @@
 //
 // The main signal is "which apps are capturing the microphone right now",
 // read from the operating system (Core Audio process objects on macOS 14+,
-// the microphone privacy store on Windows, PulseAudio on Linux). Our own
-// process is excluded, so detection keeps working while we record. A known
+// WASAPI capture sessions on Windows, PulseAudio on Linux). Where the system
+// announces changes (Core Audio listeners, pactl subscribe) we react to them;
+// a slower poll stays as a safety net. Our own process is excluded, so
+// detection keeps working while we record. A known
 // conferencing app holding the microphone is a call: Zoom, Teams, Slack,
 // Webex and the like. A browser holding the microphone is a call on the web
 // (Google Meet, Teams or Zoom in the browser, ...): the window title, when
@@ -27,7 +29,7 @@ import (
 
 // MicUser is an app that is capturing the microphone right now.
 type MicUser struct {
-	PID      int    // 0 when the OS does not say (Windows)
+	PID      int    // 0 when the OS does not say
 	Name     string // executable name, lower case, without .exe
 	BundleID string // macOS bundle identifier
 	Path     string // executable path (Windows desktop apps) or package family name (Windows Store apps)
@@ -96,9 +98,14 @@ type Event struct {
 	Browser  bool
 }
 
-// Detector polls the system and emits Events.
+// Detector watches the system and emits Events.
 type Detector struct {
-	Interval time.Duration // default 3 s
+	// Interval between polls. Default: 3 s, or 10 s when the system announces
+	// microphone changes and polling is only a safety net.
+	Interval time.Duration
+	// StartDelay is how long an app must hold the microphone before it counts
+	// as a call: a permission check or a mic test lasts less.
+	StartDelay time.Duration // default 2 s
 	// EndGrace is how long a call must be gone before it counts as ended.
 	// Some apps release the microphone for a moment (mute, device switch):
 	// a short grace would stop a recording in the middle of the meeting.
@@ -109,6 +116,9 @@ type Detector struct {
 	WindowTitles  func(ctx context.Context) ([]Window, error)  // default: this OS's implementation; may return nothing
 	ListProcesses func(ctx context.Context) ([]string, error)  // default: gopsutil
 	IsSelf        func(MicUser) bool                           // default: same PID or same executable as this process
+	// Changes returns a channel that signals "microphone usage changed", or
+	// nil when the system does not announce it. Default: this OS's.
+	Changes func(ctx context.Context) <-chan struct{}
 }
 
 type call struct {
@@ -116,46 +126,75 @@ type call struct {
 	browser       bool
 }
 
-// Run emits events on out until ctx is cancelled. A call must be seen on two
-// consecutive polls to start, and missing for EndGrace to end.
+// Run emits events on out until ctx is cancelled.
 func (d *Detector) Run(ctx context.Context, out chan<- Event) {
+	changes := d.Changes
+	if changes == nil {
+		changes = platformChanges
+	}
+	changed := changes(ctx)
 	interval := d.Interval
 	if interval <= 0 {
 		interval = 3 * time.Second
+		if changed != nil {
+			interval = 10 * time.Second
+		}
+	}
+	startDelay := d.StartDelay
+	if startDelay <= 0 {
+		startDelay = 2 * time.Second
 	}
 	grace := d.EndGrace
 	if grace <= 0 {
 		grace = 15 * time.Second
 	}
-	var current *call
-	var candidate *call
-	var lastSeen time.Time
-	t := time.NewTicker(interval)
-	defer t.Stop()
+
+	var current, candidate *call
+	var since, missing time.Time // when the candidate appeared; when the current call disappeared
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		c := d.poll(ctx)
 		now := time.Now()
+		wait := interval
 		switch {
-		case current == nil && c != nil:
-			if candidate != nil && candidate.app == c.app {
-				current, lastSeen = c, now
-				send(ctx, out, Event{Started: true, Platform: c.platform, App: c.app, Browser: c.browser})
-			}
-			candidate = c
-		case current != nil && c != nil:
-			lastSeen = now // the same call, or a new one right after: keep going
-		case current != nil && c == nil:
-			if now.Sub(lastSeen) >= grace {
-				send(ctx, out, Event{Started: false, Platform: current.platform, App: current.app, Browser: current.browser})
-				current, candidate = nil, nil
-			}
-		default:
+		case current == nil && c == nil:
 			candidate = nil
+		case current == nil:
+			if candidate == nil || candidate.app != c.app {
+				candidate, since = c, now
+			}
+			if held := now.Sub(since); held >= startDelay {
+				current, candidate, missing = c, nil, time.Time{}
+				send(ctx, out, Event{Started: true, Platform: c.platform, App: c.app, Browser: c.browser})
+			} else {
+				wait = min(wait, startDelay-held)
+			}
+		case c != nil:
+			missing = time.Time{} // the same call, or a new one right after: keep going
+		default:
+			if missing.IsZero() {
+				missing = now
+			}
+			if gone := now.Sub(missing); gone >= grace {
+				send(ctx, out, Event{Started: false, Platform: current.platform, App: current.app, Browser: current.browser})
+				current = nil
+			} else {
+				wait = min(wait, grace-gone)
+			}
 		}
+		timer.Reset(wait)
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-timer.C:
+		case _, ok := <-changed:
+			if !ok { // the listener died: go back to plain polling
+				changed = nil
+				if d.Interval <= 0 {
+					interval = 3 * time.Second
+				}
+			}
 		}
 	}
 }

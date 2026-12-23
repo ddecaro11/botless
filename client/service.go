@@ -15,6 +15,7 @@ import (
 	"botless/client/internal/app"
 	"botless/client/internal/audio"
 	"botless/client/internal/auth"
+	"botless/client/internal/autostop"
 	"botless/client/internal/detect"
 	"botless/client/internal/recorder"
 	"botless/client/internal/spool"
@@ -41,6 +42,7 @@ type RecorderService struct {
 	autoStarted  bool          // the current recording started from a detected call
 	detectedCall *DetectedCall // a call detected but not yet recorded
 	inCall       bool          // the detector currently sees a call
+	cancelStop   func()        // cancels the pending automatic stop
 
 	tray      *application.SystemTray
 	trayMenu  *application.Menu
@@ -330,6 +332,10 @@ func (s *RecorderService) onCall(e detect.Event) {
 	if !e.Started {
 		s.detectedCall = nil
 	}
+	if s.cancelStop != nil {
+		s.cancelStop() // the call came back (or ended again): start over
+		s.cancelStop = nil
+	}
 	s.mu.Unlock()
 
 	switch {
@@ -338,17 +344,37 @@ func (s *RecorderService) onCall(e detect.Event) {
 		s.send(callTitle(e), "Vuoi registrare questa riunione? Apri Botless per iniziare.")
 		s.showWindow()
 	case !e.Started && recording && auto:
-		// The call we were recording ended: stop by ourselves (PRD, journey step 5).
-		if err := s.StopRecording(); err != nil {
-			s.log.Error("auto stop", "err", err)
-		}
-		s.send("Registrazione terminata", "La call è finita: il riassunto arriva tra pochi secondi.")
+		s.stopWhenQuiet()
 	case !e.Started && recording:
 		// A recording started by hand (an in-person meeting, for example) is
 		// never stopped by us: just ask.
 		s.send("La call sembra terminata", "Se la riunione è finita, interrompi la registrazione da Botless.")
 	}
 	s.emitState()
+}
+
+// stopWhenQuiet ends the recording of a call that is over (PRD, journey step
+// 5), once the other participants are silent too.
+func (s *RecorderService) stopWhenQuiet() {
+	id := s.core.Recorder.Status().MeetingID
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.cancelStop = cancel
+	s.mu.Unlock()
+	go func() {
+		defer cancel()
+		if !(autostop.Stopper{QuietFor: s.core.Recorder.SystemQuietFor}).Wait(ctx) {
+			return
+		}
+		if s.core.Recorder.Status().MeetingID != id {
+			return // stopped by hand meanwhile
+		}
+		if err := s.StopRecording(); err != nil {
+			s.log.Error("auto stop", "err", err)
+			return
+		}
+		s.send("Registrazione terminata", "La call è finita: il riassunto arriva tra pochi secondi.")
+	}()
 }
 
 func callTitle(e detect.Event) string {

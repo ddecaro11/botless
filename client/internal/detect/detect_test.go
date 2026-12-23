@@ -23,8 +23,10 @@ func (f *fakeOS) set(users []MicUser, windows []Window, procs ...string) {
 
 func (f *fakeOS) detector() *Detector {
 	return &Detector{
-		Interval: 5 * time.Millisecond,
-		EndGrace: 40 * time.Millisecond,
+		Interval:   5 * time.Millisecond,
+		StartDelay: 10 * time.Millisecond,
+		EndGrace:   40 * time.Millisecond,
+		Changes:    func(context.Context) <-chan struct{} { return nil },
 		MicUsers: func(context.Context) ([]MicUser, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -187,4 +189,40 @@ func TestParsers(t *testing.T) {
 	if err != nil || len(users) != 1 || users[0].PID != 1234 || users[0].Name != "chrome" {
 		t.Fatalf("parsePactl = %+v, %v", users, err)
 	}
+}
+
+// With system events the detector reacts at once, however slow the poll is.
+func TestReactsToSystemEvents(t *testing.T) {
+	f := &fakeOS{}
+	changed := make(chan struct{}, 1)
+	d := f.detector()
+	d.Interval = time.Hour
+	d.Changes = func(context.Context) <-chan struct{} { return changed }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := make(chan Event, 8)
+	go d.Run(ctx, out)
+	zoom := []MicUser{{PID: 12, BundleID: "us.zoom.xos"}}
+	expectNone(t, out, 30*time.Millisecond)
+	f.set(zoom, nil)
+	signal(changed)
+	expect(t, out, Event{Started: true, Platform: "zoom", App: "Zoom"})
+	f.set(nil, nil)
+	signal(changed)
+	expect(t, out, Event{Platform: "zoom", App: "Zoom"})
+}
+
+// A microphone test shorter than StartDelay is not a call.
+func TestShortUseIsNotACall(t *testing.T) {
+	f := &fakeOS{}
+	d := f.detector()
+	d.StartDelay = 80 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := make(chan Event, 8)
+	f.set([]MicUser{{PID: 12, BundleID: "us.zoom.xos"}}, nil)
+	go d.Run(ctx, out)
+	time.Sleep(20 * time.Millisecond)
+	f.set(nil, nil)
+	expectNone(t, out, 150*time.Millisecond)
 }

@@ -33,3 +33,11 @@ func parsePactl(b []byte) ([]MicUser, error) {
 	}
 	return users, nil
 }
+
+// signal wakes the detector; one pending wake-up is enough.
+func signal(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}

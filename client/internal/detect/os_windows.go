@@ -11,12 +11,25 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
+func platformMicUsers(ctx context.Context) ([]MicUser, error) {
+	if users, err := captureSessions(ctx); err == nil {
+		return users, nil
+	}
+	return consentStoreUsers()
+}
+
+// Windows announces new capture sessions only through COM callbacks: reading
+// the session list every few seconds costs little and is far simpler.
+func platformChanges(context.Context) <-chan struct{} { return nil }
+
 // The microphone privacy store is where Windows records which app uses the
 // microphone; it drives the microphone icon in the taskbar. An app is using
 // the microphone right now when its LastUsedTimeStop is 0.
 const consentStore = `Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone`
 
-func platformMicUsers(context.Context) ([]MicUser, error) {
+// consentStoreUsers is the fallback when WASAPI sessions cannot be read. It
+// has no PIDs, and an app that crashed while recording stays "in use".
+func consentStoreUsers() ([]MicUser, error) {
 	root, err := registry.OpenKey(registry.CURRENT_USER, consentStore, registry.ENUMERATE_SUB_KEYS)
 	if err != nil {
 		return nil, err

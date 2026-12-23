@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -81,7 +82,13 @@ type session struct {
 	ch     *chunker.Chunker
 	paused bool
 	err    error
+
+	lastSystemSound atomic.Int64 // Unix ms: when the others were last heard
 }
+
+// soundLevel is the VU level above which a track counts as "someone is
+// talking" (about -46 dBFS RMS).
+const soundLevel = 0.02
 
 func (r *Recorder) log() *slog.Logger {
 	if r.Log != nil {
@@ -215,13 +222,16 @@ func (r *Recorder) loop(ctx context.Context, s *session, frames <-chan audio.Fra
 				s.ch.Tick(s.clock())
 				s.mu.Unlock()
 			}
-			if r.OnLevels != nil {
-				var lv [2]float64
-				for i := range lv {
-					if count[i] > 0 {
-						lv[i] = math.Min(1, 4*math.Sqrt(sumSq[i]/float64(count[i])))
-					}
+			var lv [2]float64
+			for i := range lv {
+				if count[i] > 0 {
+					lv[i] = math.Min(1, 4*math.Sqrt(sumSq[i]/float64(count[i])))
 				}
+			}
+			if lv[1] > soundLevel {
+				s.lastSystemSound.Store(time.Now().UnixMilli())
+			}
+			if r.OnLevels != nil {
 				r.OnLevels(Levels{Mic: lv[0], System: lv[1]})
 			}
 			sumSq, count = [2]float64{}, [2]int{}
@@ -247,6 +257,21 @@ func (r *Recorder) Status() Status {
 		State: st, MeetingID: s.meeting.ClientID, Title: s.meeting.Title,
 		StartedAt: s.meeting.StartedAt, ElapsedMs: s.clock().Milliseconds(),
 	}
+}
+
+// SystemQuietFor tells how long the other participants have been silent in
+// the current recording. Without a recording it returns 0.
+func (r *Recorder) SystemQuietFor() time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cur == nil {
+		return 0
+	}
+	last := time.UnixMilli(r.cur.lastSystemSound.Load())
+	if last.Before(r.cur.meeting.StartedAt) {
+		last = r.cur.meeting.StartedAt
+	}
+	return time.Since(last)
 }
 
 // Pause stops keeping audio until Resume. Time keeps running, so the next
