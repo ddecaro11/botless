@@ -30,6 +30,7 @@ type llama struct {
 
 	mu     sync.Mutex
 	cmd    *exec.Cmd
+	stop   func()
 	client *llm.OpenAI
 	users  int
 	timer  *time.Timer
@@ -66,8 +67,8 @@ func (l *llama) start(ctx context.Context) (*llm.OpenAI, error) {
 	cmd.Env = append(os.Environ(), "LLAMA_API_KEY="+key) // not on the command line, where others can read it
 	var log tail
 	cmd.Stdout, cmd.Stderr = &log, &log
-	hideWindow(cmd)
-	if err := cmd.Start(); err != nil {
+	stop, err := launch(cmd)
+	if err != nil {
 		return nil, fmt.Errorf("ondevice: start the language model: %w", err)
 	}
 	died := make(chan struct{})
@@ -85,15 +86,15 @@ func (l *llama) start(ctx context.Context) (*llm.OpenAI, error) {
 		case <-died:
 			return nil, fmt.Errorf("ondevice: the language model stopped: %s", log.String())
 		case <-deadline:
-			_ = cmd.Process.Kill()
+			stop()
 			return nil, errors.New("ondevice: the language model does not start")
 		case <-ctx.Done():
-			_ = cmd.Process.Kill()
+			stop()
 			return nil, ctx.Err()
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	l.cmd, l.died = cmd, died
+	l.cmd, l.stop, l.died = cmd, stop, died
 	l.client = &llm.OpenAI{BaseURL: base + "/v1", APIKey: key, Model: l.name, Context: l.context * 3 / 4, Client: &http.Client{}}
 	return l.client, nil
 }
@@ -128,7 +129,7 @@ func (l *llama) use(ctx context.Context, f func(*llm.OpenAI) (string, error)) (s
 
 func (l *llama) kill() {
 	if l.cmd != nil {
-		_ = l.cmd.Process.Kill()
+		l.stop()
 		<-l.died
 		l.cmd = nil
 	}
