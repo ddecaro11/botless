@@ -265,7 +265,11 @@ func TestForgetTheLastMinutes(t *testing.T) {
 	f.call("POST", "/local/recording/note", map[string]string{"text": "segreto"}, 200)
 	id := f.Core.Recorder.Status().MeetingID
 	f.call("POST", "/local/recording/forget", map[string]float64{"minutes": 0.1}, 200)
-	at := f.Core.Recorder.Status().ElapsedMs
+	rm, err := f.Core.Spool.Meeting(id)
+	if err != nil || len(rm.Forgotten) != 1 || rm.Forgotten[0].To-rm.Forgotten[0].From != 6000 || rm.Forgotten[0].To < 12000 {
+		t.Fatalf("forgotten: %+v %v", rm.Forgotten, err)
+	}
+	gone := rm.Forgotten[0]
 	refs, err := f.Core.Spool.PendingChunks(id)
 	if err != nil {
 		t.Fatal(err)
@@ -278,7 +282,7 @@ func TestForgetTheLastMinutes(t *testing.T) {
 		}
 		pcm, _ := wav.Decode(c.WAV)
 		for i, s := range pcm {
-			if ms := c.StartMs + wav.Ms(i); ms > at-5500 && ms < at-1500 {
+			if ms := c.StartMs + wav.Ms(i); ms >= gone.From && ms < gone.To {
 				checked++
 				if s != 0 {
 					t.Fatalf("sound at %d ms", ms)
