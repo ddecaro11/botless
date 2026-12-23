@@ -50,6 +50,8 @@ Per la firma: su macOS `SIGN_IDENTITY` e `NOTARY_PROFILE`, su Windows `SIGNTOOL_
 
 Il programma avvisa delle nuove versioni ma non si aggiorna da solo.
 
+I modelli linguistici del catalogo puntano a una revisione precisa su Hugging Face, con impronta SHA-256. Su un computer con 4 core e senza scheda grafica, il riassunto di una riunione di un minuto richiede circa 80 secondi con Ministral 3 3B; con un chip Apple o una scheda grafica dovrebbe volerci molto meno (non ancora misurato). Un modello piccolo può dimenticare qualche dettaglio: i rimandi al minuto servono a controllare.
+
 ## Riga di comando e assistenti AI
 
 ```bash

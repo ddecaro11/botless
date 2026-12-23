@@ -64,7 +64,7 @@ func TestReferencesAreVerified(t *testing.T) {
 	if a := s.ActionItems[0]; a.Owner == nil || a.Owner.Email != "giulia@example.com" || a.DueDate != "2026-03-06" || a.Refs[0].StartMs != 2000 {
 		t.Errorf("action %+v", a)
 	}
-	if a := s.ActionItems[1]; a.Owner != nil || a.DueDate != "" {
+	if a := s.ActionItems[1]; a.Owner == nil || a.Owner.Email != "giulia@example.com" || a.DueDate != "2026-03-06" {
 		t.Errorf("action %+v", a)
 	}
 	if len(s.Sections) != 1 || s.Sections[0].Title != "Budget e tempi" {

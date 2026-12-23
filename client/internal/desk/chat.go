@@ -255,6 +255,29 @@ func (d *Desk) answer(w http.ResponseWriter, r *http.Request, c *localChat, text
 		}
 		question = fmt.Sprintf("<meeting id=%q>\n%s\n## Transcript\n%s</meeting>\n\n%s", rec.ID, markdown(rec, false), words, text)
 		source(rec, 0, rec.Summary.Overview)
+	} else if c.Meeting == "" {
+		// Small models may answer from imagination instead of searching: the
+		// first search is done for them, and they can still make others.
+		q := text
+		for _, m := range slices.Backward(history) {
+			if m.Role == "user" { // "and when?" only makes sense with the question before
+				q = m.Text + " " + text
+				break
+			}
+		}
+		in, _ := json.Marshal(map[string]string{"query": q})
+		found, err := tools[0].Run(r.Context(), in)
+		if err != nil {
+			return err
+		}
+		recent := ""
+		for i, rec := range d.Core.Archive.List() {
+			if i == 5 {
+				break
+			}
+			recent += fmt.Sprintf("[%s] %s, %s: %s\n", rec.ID, rec.Title, rec.StartedAt.Local().Format("Monday 2006-01-02 15:04"), rec.Summary.Overview)
+		}
+		question = fmt.Sprintf("<latest_meetings>\n%s</latest_meetings>\n<passages_found>\n%s\n</passages_found>\nAnswer only from what is above or from what the tools return. If the answer is not there, say so.\n\n%s", recent, found, text)
 	}
 	history = append(history, llm.Message{Role: "user", Text: question})
 

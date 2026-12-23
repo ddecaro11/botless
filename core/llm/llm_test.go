@@ -65,7 +65,7 @@ func TestClaude(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewClaude("", true, option.WithBaseURL(srv.URL), option.WithAPIKey("k"))
-	out, err := c.Complete(context.Background(), Request{System: "s", Prompt: "p", Schema: Object(map[string]any{"a": Int("n")}), Deep: true})
+	out, err := c.Complete(context.Background(), Request{System: "s", Prompt: "p", Schema: Ordered(Props{P("a", Int("n"))}), Deep: true})
 	if err != nil || out != `{"a":1}` {
 		t.Fatal(out, err)
 	}
@@ -73,6 +73,9 @@ func TestClaude(t *testing.T) {
 	oc, _ := b["output_config"].(map[string]any)
 	if b["model"] != DefaultClaude || b["fallbacks"] != "default" || oc["effort"] != "medium" || oc["format"] == nil {
 		t.Fatalf("request %v", b)
+	}
+	if f, _ := json.Marshal(oc["format"]); !strings.Contains(string(f), `"properties":{"a":{"`) {
+		t.Fatalf("schema %s", f)
 	}
 	bodies, mode = nil, "tools"
 	var streamed strings.Builder

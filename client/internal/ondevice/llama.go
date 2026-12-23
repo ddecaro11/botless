@@ -61,7 +61,8 @@ func (l *llama) start(ctx context.Context) (*llm.OpenAI, error) {
 		bin += ".exe"
 	}
 	cmd := exec.Command(bin, "--model", l.model, "--host", "127.0.0.1", "--port", strconv.Itoa(port),
-		"--ctx-size", strconv.Itoa(l.context), "--parallel", "1", "--n-gpu-layers", "99", "--jinja", "--reasoning-budget", "0", "--no-webui")
+		"--ctx-size", strconv.Itoa(l.context), "--parallel", "1", "--n-gpu-layers", "99", "--jinja", "--reasoning-budget", "0", "--no-webui",
+		"--temp", "0.3", "--predict", "6144") // small models can repeat themselves for ever
 	cmd.Env = append(os.Environ(), "LLAMA_API_KEY="+key) // not on the command line, where others can read it
 	var log tail
 	cmd.Stdout, cmd.Stderr = &log, &log

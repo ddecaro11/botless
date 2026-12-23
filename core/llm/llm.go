@@ -55,6 +55,48 @@ type Client interface {
 // maxRounds bounds the tool loop of Chat.
 const maxRounds = 12
 
+// Prop is a named property of an object.
+type Prop struct {
+	Name   string
+	Schema any
+}
+
+// P is a shorthand for a Prop.
+func P(name string, schema any) Prop { return Prop{Name: name, Schema: schema} }
+
+// Props keeps the order in the JSON: models write the fields in that order, and
+// small ones do better when, say, an action comes before its owner.
+type Props []Prop
+
+// MarshalJSON implements json.Marshaler.
+func (p Props) MarshalJSON() ([]byte, error) {
+	b := []byte{'{'}
+	for i, x := range p {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		k, err := json.Marshal(x.Name)
+		if err != nil {
+			return nil, err
+		}
+		v, err := json.Marshal(x.Schema)
+		if err != nil {
+			return nil, err
+		}
+		b = append(append(append(b, k...), ':'), v...)
+	}
+	return append(b, '}'), nil
+}
+
+// Ordered is Object with the properties in the given order.
+func Ordered(props Props) map[string]any {
+	req := make([]string, len(props))
+	for i, p := range props {
+		req[i] = p.Name
+	}
+	return map[string]any{"type": "object", "properties": props, "required": req, "additionalProperties": false}
+}
+
 // Object builds the schema of an object whose properties are all required.
 func Object(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))

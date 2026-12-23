@@ -179,6 +179,125 @@
      "unpack": "tar.gz"
     }
    ]
+  },
+  {
+   "id": "qwen3.5-2b",
+   "kind": "llm",
+   "name": "Qwen 3.5 2B",
+   "description": "Il più leggero: riassunti semplici anche su computer modesti.",
+   "license": "Apache-2.0",
+   "ram_gb": 6,
+   "context": 32768,
+   "files": [
+    {
+     "url": "https://huggingface.co/bartowski/Qwen_Qwen3.5-2B-GGUF/resolve/7d26695454df6de5fbcce2e58681e62dae06ce43/Qwen_Qwen3.5-2B-Q4_K_M.gguf",
+     "sha256": "57a1085840f497d764a7fc5d346922dbde961efb54cc792ea81d694fd846a1d8",
+     "size": 1396198496,
+     "to": "qwen3.5-2b.gguf"
+    }
+   ]
+  },
+  {
+   "id": "ministral-3-3b",
+   "kind": "llm",
+   "name": "Ministral 3 3B",
+   "description": "Leggero, di un editore europeo.",
+   "license": "Apache-2.0",
+   "ram_gb": 8,
+   "context": 32768,
+   "files": [
+    {
+     "url": "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/eb599d408350ea2bb60452cb86be7c7b2fc28227/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+     "sha256": "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8",
+     "size": 2147023008,
+     "to": "ministral-3-3b.gguf"
+    }
+   ]
+  },
+  {
+   "id": "qwen3.5-4b",
+   "kind": "llm",
+   "name": "Qwen 3.5 4B",
+   "description": "Buon equilibrio per computer senza scheda grafica.",
+   "license": "Apache-2.0",
+   "ram_gb": 8,
+   "context": 32768,
+   "files": [
+    {
+     "url": "https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF/resolve/4168f45a16a1290d65a4ec0fa312ae917a4c15d6/Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+     "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983",
+     "size": 3013027808,
+     "to": "qwen3.5-4b.gguf"
+    }
+   ]
+  },
+  {
+   "id": "gemma-4-e4b",
+   "kind": "llm",
+   "name": "Gemma 4 E4B",
+   "description": "Per computer con almeno 16 GB di memoria.",
+   "license": "Apache-2.0",
+   "ram_gb": 16,
+   "context": 65536,
+   "files": [
+    {
+     "url": "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf",
+     "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+     "size": 5154941280,
+     "to": "gemma-4-e4b.gguf"
+    }
+   ]
+  },
+  {
+   "id": "ministral-3-8b",
+   "kind": "llm",
+   "name": "Ministral 3 8B",
+   "description": "Di un editore europeo, per computer con almeno 16 GB.",
+   "license": "Apache-2.0",
+   "ram_gb": 16,
+   "context": 65536,
+   "files": [
+    {
+     "url": "https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512-GGUF/resolve/0102285ad796bd99af90f58de616092e5630e970/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+     "sha256": "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761",
+     "size": 5198911904,
+     "to": "ministral-3-8b.gguf"
+    }
+   ]
+  },
+  {
+   "id": "qwen3.5-9b",
+   "kind": "llm",
+   "name": "Qwen 3.5 9B",
+   "description": "Riassunti più accurati: serve un Mac con chip Apple o una scheda grafica.",
+   "license": "Apache-2.0",
+   "ram_gb": 16,
+   "context": 65536,
+   "files": [
+    {
+     "url": "https://huggingface.co/bartowski/Qwen_Qwen3.5-9B-GGUF/resolve/182be2fd6c7bc44887d88a91cb03ff009cc9f549/Qwen_Qwen3.5-9B-Q4_K_M.gguf",
+     "sha256": "d784ce9eda1a5a7b51e8f705a9e6310844bf4f173654d115823c775fdea56d43",
+     "size": 6169341984,
+     "to": "qwen3.5-9b.gguf"
+    }
+   ]
+  },
+  {
+   "id": "gemma-4-12b",
+   "kind": "llm",
+   "name": "Gemma 4 12B",
+   "description": "Il più capace: per computer con almeno 24 GB.",
+   "license": "Apache-2.0",
+   "ram_gb": 24,
+   "context": 65536,
+   "files": [
+    {
+     "url": "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf",
+     "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+     "size": 6975879296,
+     "to": "gemma-4-12b.gguf"
+    }
+   ]
   }
  ]
 }

@@ -70,22 +70,37 @@ type answer struct {
 
 func schema() map[string]any {
 	lines := llm.Array(map[string]any{"type": "integer"})
-	it := llm.Object(map[string]any{"text": llm.Str("one self-contained sentence"), "lines": lines})
-	return llm.Object(map[string]any{
-		"title":      llm.Str("short title of the meeting, no date"),
-		"language":   llm.Str("two-letter code of the language of this summary"),
-		"overview":   llm.Str("two to five sentences: why the meeting took place and how it ended"),
-		"key_points": llm.Array(it),
-		"decisions":  llm.Array(it),
-		"action_items": llm.Array(llm.Object(map[string]any{
-			"text": llm.Str("what has to be done, starting with a verb"), "lines": lines,
-			"owner":    llm.Str("who committed to it: a participant's name, or a speaker label; empty if nobody did"),
-			"due_date": llm.Str("YYYY-MM-DD, or empty if no date was agreed"),
-		})),
-		"sections":        llm.Array(llm.Object(map[string]any{"title": llm.Str("exactly the title requested"), "items": llm.Array(it)})),
-		"follow_up_email": llm.Object(map[string]any{"subject": llm.Str("subject"), "body": llm.Str("plain text")}),
-		"speakers":        llm.Array(llm.Object(map[string]any{"label": llm.Str("speaker_N"), "name": llm.Str("name from the participants list")})),
+	it := llm.Ordered(llm.Props{llm.P("text", llm.Str("one self-contained sentence")), llm.P("lines", lines)})
+	return llm.Ordered(llm.Props{
+		llm.P("language", llm.Str("two-letter code of the language of this summary")),
+		llm.P("speakers", llm.Array(llm.Ordered(llm.Props{llm.P("label", llm.Str("speaker_N")), llm.P("name", llm.Str("name from the participants list"))}))),
+		llm.P("title", llm.Str("short title of the meeting, no date")),
+		llm.P("overview", llm.Str("two to five sentences: why the meeting took place and how it ended")),
+		llm.P("key_points", llm.Array(it)),
+		llm.P("decisions", llm.Array(it)),
+		llm.P("action_items", llm.Array(llm.Ordered(llm.Props{
+			llm.P("text", llm.Str("what has to be done, starting with a verb")),
+			llm.P("owner", llm.Str("who committed to it: a participant's name, or a speaker label; empty if nobody did")),
+			llm.P("due_date", llm.Str("YYYY-MM-DD, or empty if no date was agreed")),
+			llm.P("lines", lines),
+		}))),
+		llm.P("sections", llm.Array(llm.Ordered(llm.Props{llm.P("title", llm.Str("exactly the title requested")), llm.P("items", llm.Array(it))}))),
+		llm.P("follow_up_email", llm.Ordered(llm.Props{llm.P("subject", llm.Str("subject")), llm.P("body", llm.Str("plain text"))})),
 	})
+}
+
+// code turns what models write as a language into a two-letter code.
+func code(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for c, name := range Languages {
+		if s == strings.ToLower(name) {
+			return c
+		}
+	}
+	if c, _, _ := strings.Cut(strings.ReplaceAll(s, "_", "-"), "-"); len(c) == 2 {
+		return c
+	}
+	return ""
 }
 
 const system = `You write the minutes of business meetings from an automatic transcript.
@@ -311,7 +326,7 @@ func (in Input) refs(ls []int) []meeting.TimeRef {
 
 func (in Input) finish(a answer, engine string) meeting.Summary {
 	s := meeting.Summary{
-		MeetingID: in.MeetingID, Language: a.Language, Template: in.Template.ID, Title: strings.TrimSpace(a.Title), Overview: strings.TrimSpace(a.Overview),
+		MeetingID: in.MeetingID, Language: code(a.Language), Template: in.Template.ID, Title: strings.TrimSpace(a.Title), Overview: strings.TrimSpace(a.Overview),
 		KeyPoints: []meeting.SummaryItem{}, Decisions: []meeting.SummaryItem{}, ActionItems: []meeting.ActionItem{},
 		GeneratedAt: time.Now().UTC(), Engine: engine,
 	}
@@ -340,14 +355,17 @@ func (in Input) finish(a answer, engine string) meeting.Summary {
 			continue
 		}
 		it := meeting.ActionItem{Text: strings.TrimSpace(x.Text), Refs: refs}
+		for _, sp := range a.Speakers {
+			if sp.Label == x.Owner {
+				x.Owner = sp.Name
+			}
+		}
 		if p := in.participant(x.Owner); p != nil {
 			it.Owner = p
 		} else if o := strings.TrimSpace(x.Owner); o != "" && o != "me" && !strings.HasPrefix(o, "speaker_") {
 			it.Owner = &meeting.Participant{Name: o}
 		}
-		if _, err := time.Parse("2006-01-02", x.DueDate); err == nil {
-			it.DueDate = x.DueDate
-		}
+		it.DueDate = due(x.DueDate, in.StartedAt)
 		s.ActionItems = append(s.ActionItems, it)
 	}
 	for _, want := range in.Template.Sections {
